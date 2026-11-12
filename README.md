@@ -2,8 +2,8 @@
 
 A small language model learns to write optimisation models, with a solver as the judge.
 
-Status: stage 0 (classic OR models) done. Stages 1–3 (evaluator, solver-rewarded
-fine-tuning, write-up) follow.
+Status: stage 0 (classic OR models) and stage 1 (evaluator) done. Stages 2–3
+(solver-rewarded fine-tuning, write-up) follow.
 
 ## Stage 0: classic optimisation models
 
@@ -27,11 +27,48 @@ output) is in [`docs/notes.md`](docs/notes.md), together with the command that p
 | `energy_dispatch` | Economic dispatch and unit commitment | LP / MILP | Pyomo + HiGHS | Market prices as duals; prices after fixing a commitment |
 | `oncall_rostering` | On-call rostering for a physics experiment | CP | CP-SAT | Rest time, qualifications, fairness objectives compared |
 
+## Stage 1: the evaluator
+
+`src/or_verify/eval/` asks a model for a Python program per problem, runs every program
+in an isolated container, and scores it against the reference optimum.
+
+```
+benchmark (pinned, sha256) -> prompt -> model (OpenAI-compatible API: local vLLM or hosted)
+  -> extract code -> ast.parse -> Docker sandbox (no network, rlimits) -> RESULT line
+  -> outcome (one of 11 classes) -> pass@k with bootstrap CIs -> run.json
+```
+
+```bash
+docker build --network host -f sandbox/Dockerfile -t or-verify-sandbox:1 .
+VLLM_VENV=... scripts/serve_vllm.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554
+scripts/baseline.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554 runs/baseline/qwen3-4b
+```
+
+Outcome classes, checked in this order: `truncated`, `no_code`, `syntax_error`, `timeout`,
+`killed`, `runtime_error`, `no_result`, `infeasible`, `unbounded`, `wrong_objective`,
+`correct` (see `eval/scoring.py`).
+
+### Datasets and licences
+
+Downloaded at run time from pinned revisions, never redistributed here.
+
+| Name | Source file | Problems | Licence |
+|---|---|---|---|
+| `nl4opt` | SIRL corrected NL4OPT (HF `chenyitian-shanshu/ORLMBenchmark`) | 245 | Apache-2.0 mirror; NL4Opt MIT |
+| `industryor` | OptiMind cleaned IndustryOR (`microsoft/OptiGuide`) | 99 | MIT; IndustryOR Apache-2.0 |
+| `optmath` | OptiMind cleaned OptMATH | 128 | MIT; OptMATH Apache-2.0 |
+| `mamo_complex` | OptiMind cleaned MAMO-ComplexLP | 210 | MIT; MAMO CC-BY-SA-4.0 |
+| `industryor_sirl` | SIRL corrected IndustryOR | 100 | Apache-2.0 |
+| `optmath_sirl` | SIRL OptMATH-Bench | 166 | Apache-2.0 |
+| `mamo_easy` | SIRL corrected MAMO-EasyLP (training pool, not evaluated) | 642 | Apache-2.0 mirror; MAMO CC-BY-SA-4.0 |
+
 ## Layout
 
 | Path | Content |
 |---|---|
 | `src/or_verify/problems/` | Stage 0 models |
+| `src/or_verify/eval/` | Stage 1 evaluator |
+| `sandbox/` | Image in which model-written programs run |
 | `scripts/` | Measurement scripts; each prints the Markdown table quoted in `docs/notes.md` |
 | `tests/` | `pytest` suite; tests marked `gurobi` need `gurobipy`, tests marked `gpu` need CUDA |
 
