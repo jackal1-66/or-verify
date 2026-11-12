@@ -61,3 +61,26 @@ def benchmark_pass_at_k(
 ) -> Estimate:
     """Mean pass@k over problems with a bootstrap CI; every problem has n samples."""
     return bootstrap_mean([pass_at_k(n, c, k) for c in correct_counts], n_resamples, seed)
+
+
+def paired_difference(
+    correct_a: Sequence[int],
+    correct_b: Sequence[int],
+    n: int,
+    k: int,
+    n_resamples: int = 10_000,
+    seed: int = 0,
+) -> Estimate:
+    """pass@k(b) - pass@k(a) on the same problems, with a paired bootstrap CI.
+
+    ``correct_a[i]`` and ``correct_b[i]`` must refer to the same problem. Resampling
+    problems once and differencing within each resample cancels per-problem difficulty,
+    which dominates the variance of each score on its own: the paired interval is much
+    narrower than what two independent intervals suggest.
+    """
+    if len(correct_a) != len(correct_b):
+        raise ValueError("runs must cover the same problems")
+    diffs = [
+        pass_at_k(n, b, k) - pass_at_k(n, a, k) for a, b in zip(correct_a, correct_b, strict=True)
+    ]
+    return bootstrap_mean(diffs, n_resamples, seed)

@@ -44,3 +44,18 @@ def test_benchmark_pass_at_k_is_deterministic_for_a_seed() -> None:
     counts = [0, 1, 4, 8, 2, 0, 3]
     assert benchmark_pass_at_k(counts, n=8, k=1) == benchmark_pass_at_k(counts, n=8, k=1)
     assert benchmark_pass_at_k(counts, n=8, k=1).mean == pytest.approx(sum(counts) / 56)
+
+
+def test_paired_difference_is_tighter_than_independent_intervals() -> None:
+    from or_verify.eval.stats import paired_difference
+
+    rng = np.random.default_rng(3)
+    difficulty = rng.random(200)  # per-problem probability of success, shared by both runs
+    a = rng.binomial(8, difficulty).tolist()
+    b = rng.binomial(8, np.clip(difficulty + 0.05, 0, 1)).tolist()
+    paired = paired_difference(a, b, n=8, k=1)
+    ea, eb = benchmark_pass_at_k(a, n=8, k=1), benchmark_pass_at_k(b, n=8, k=1)
+    assert paired.mean == pytest.approx(eb.mean - ea.mean)
+    assert (paired.high - paired.low) < 0.5 * ((ea.high - ea.low) + (eb.high - eb.low))
+    with pytest.raises(ValueError):
+        paired_difference([1, 2], [1], n=8, k=1)
