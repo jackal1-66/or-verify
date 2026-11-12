@@ -21,5 +21,7 @@ jobs:
           ruff format --check .
       - name: Type check
         run: mypy
-      - name: Tests (no GPU)
+      - name: Build sandbox image
+        run: docker build -f sandbox/Dockerfile -t or-verify-sandbox:1 .
+      - name: Tests (no GPU; includes Docker sandbox and pinned-download tests)
         run: pytest -m "not gpu"
