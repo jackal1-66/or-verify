@@ -2,8 +2,8 @@
 
 A small language model learns to write optimisation models, with a solver as the judge.
 
-Status: stage 0 (classic OR models) and stage 1 (evaluator) done. Stages 2–3
-(solver-rewarded fine-tuning, write-up) follow.
+Status: stages 0 (classic OR models), 1 (evaluator) and 2 (solver-filtered self-training)
+done. Stage 3 (write-up) follows.
 
 ## Stage 0: classic optimisation models
 
@@ -77,12 +77,31 @@ Downloaded at run time from pinned revisions, never redistributed here.
 | `optmath_sirl` | SIRL OptMATH-Bench | 166 | Apache-2.0 |
 | `mamo_easy` | SIRL corrected MAMO-EasyLP (training pool, not evaluated) | 642 | Apache-2.0 mirror; MAMO CC-BY-SA-4.0 |
 
+## Stage 2: solver-filtered self-training
+
+Sample 8 programs per training problem, keep those the sandboxed solver verifies (and
+that actually import a solver), LoRA-fine-tune the base model on them, repeat. Two
+iterations on MAMO-EasyLP (542 training problems), selected on a 100-problem dev split,
+then evaluated once on the held-out benchmarks. Qwen3-4B-Instruct-2507, LoRA r = 16, fp16
+on one V100. Details in [`docs/notes.md`](docs/notes.md).
+
+| held-out benchmark | base pass@1 | self-trained pass@1 | paired Δ [95% CI] |
+|---|---|---|---|
+| NL4OPT | 0.312 | 0.631 | +0.319 [0.281, 0.357] |
+| IndustryOR | 0.155 | 0.240 | +0.085 [0.044, 0.130] |
+| MAMO-Complex | 0.129 | 0.160 | +0.032 [0.010, 0.054] |
+| OptMATH | 0.045 | 0.036 | −0.009 [−0.020, 0.001] |
+
+pass@8 is essentially unchanged except on NL4OPT: the model became more reliable at what
+it could already do, not more capable.
+
 ## Layout
 
 | Path | Content |
 |---|---|
 | `src/or_verify/problems/` | Stage 0 models |
 | `src/or_verify/eval/` | Stage 1 evaluator |
+| `src/or_verify/train/` | Stage 2 data selection and LoRA fine-tuning |
 | `sandbox/` | Image in which model-written programs run |
 | `scripts/` | Measurement scripts; each prints the Markdown table quoted in `docs/notes.md` |
 | `tests/` | `pytest` suite; tests marked `gurobi` need `gurobipy`, tests marked `gpu` need CUDA |
