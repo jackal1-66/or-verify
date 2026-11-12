@@ -9,7 +9,7 @@ import pytest
 from or_verify.eval.backend import Completion, SamplingConfig
 from or_verify.eval.datasets import Problem
 from or_verify.eval.report import correct_counts, summarize
-from or_verify.eval.run import completed_problems, evaluate_problem
+from or_verify.eval.run import completed_problems, evaluate_problem, sample_commits
 from or_verify.eval.sandbox import Limits, ProcessSandbox
 
 WYNDOR = """```python
@@ -70,3 +70,11 @@ def test_resume_skips_completed_problems(tmp_path: Path, records: list[dict[str,
     path.write_text("".join(json.dumps(r) + "\n" for r in records))
     assert completed_problems(path, n=6) == {"toy/0"}
     assert completed_problems(path, n=8) == set()  # incomplete problems are redone
+
+
+def test_sample_commits_accumulate_across_resumes(tmp_path: Path) -> None:
+    run_json = tmp_path / "run.json"
+    assert sample_commits(run_json, "aaa", generated_now=True) == ["aaa"]
+    run_json.write_text(json.dumps({"environment": {"sample_commits": ["aaa"]}}))
+    assert sample_commits(run_json, "bbb", generated_now=True) == ["aaa", "bbb"]
+    assert sample_commits(run_json, "bbb", generated_now=False) == ["aaa"]  # re-report only

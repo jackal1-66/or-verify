@@ -127,6 +127,16 @@ def environment(sandbox_kind: str) -> dict[str, Any]:
     return env
 
 
+def sample_commits(previous_run: Path, current: str, generated_now: bool) -> list[str]:
+    """Commits whose code produced the samples. A resumed run may span several."""
+    commits: list[str] = []
+    if previous_run.exists():
+        commits = json.loads(previous_run.read_text())["environment"].get("sample_commits", [])
+    if (generated_now or not commits) and current not in commits:
+        commits.append(current)
+    return commits
+
+
 def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--benchmark", required=True, choices=sorted(BENCHMARKS))
@@ -187,6 +197,8 @@ def main(argv: Iterable[str] | None = None) -> None:
 
     benchmark = BENCHMARKS[args.benchmark]
     records = [json.loads(line) for line in samples_path.read_text().splitlines()]
+    env = environment(args.sandbox)
+    env["sample_commits"] = sample_commits(args.out / "run.json", env["git_commit"], bool(todo))
     run = {
         "benchmark": {"name": benchmark.name, "url": benchmark.url, "sha256": benchmark.sha256,
                       "licence": benchmark.licence, "n_problems": len(problems),
@@ -196,7 +208,7 @@ def main(argv: Iterable[str] | None = None) -> None:
                    "sha256": hashlib.sha256(prompts.SYSTEM.encode()).hexdigest()},
         "sampling": dataclasses.asdict(config),
         "limits": dataclasses.asdict(limits),
-        "environment": environment(args.sandbox),
+        "environment": env,
         "metrics": summarize(records, n=config.n),
     }  # fmt: skip
     (args.out / "run.json").write_text(json.dumps(run, indent=2) + "\n")
