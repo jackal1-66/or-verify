@@ -21,6 +21,9 @@ dependencies = [
 # Gurobi's pip wheel ships a size-limited licence (2000 variables / 2000 constraints).
 gurobi = ["gurobipy>=12"]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+# LoRA fine-tuning (stage 2). On a V100, use torch's cu126 wheels: newer CUDA builds
+# no longer include Volta kernels.
+train = ["torch>=2.7,<2.8", "transformers>=4.53,<4.54", "peft>=0.15,<0.16"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -41,7 +44,7 @@ files = ["src", "tests", "scripts"]
 
 [[tool.mypy.overrides]]
 # These solver libraries ship no (or only partial) type information; treat them as Any.
-module = ["pyomo.*", "highspy.*", "gurobipy.*", "ortools.graph.*", "ortools.math_opt.*", "ortools.constraint_solver.*"]
+module = ["pyomo.*", "highspy.*", "gurobipy.*", "ortools.graph.*", "ortools.math_opt.*", "ortools.constraint_solver.*", "peft.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 

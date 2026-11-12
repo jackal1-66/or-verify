@@ -14,7 +14,8 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install
-        run: pip install -e ".[gurobi,dev]"
+        # CPU torch is enough for type checking and the GPU-free training tests.
+        run: pip install -e ".[gurobi,dev,train]" --extra-index-url https://download.pytorch.org/whl/cpu
       - name: Lint
         run: |
           ruff check .
