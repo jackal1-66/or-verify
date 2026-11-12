@@ -44,3 +44,13 @@ def test_pinned_benchmarks_load(name: str) -> None:
     assert len(problems) == n
     assert sum(p.answer is None for p in problems) == n_infeasible
     assert len({p.id for p in problems}) == n
+
+
+@pytest.mark.network
+def test_train_dev_split_is_fixed_disjoint_and_complete() -> None:
+    pool = datasets.load("mamo_easy")
+    train, dev = datasets.split(pool, "train"), datasets.split(pool, "dev")
+    assert len(dev) == datasets.DEV_SIZE
+    assert {p.id for p in train} | {p.id for p in dev} == {p.id for p in pool}
+    assert not {p.id for p in train} & {p.id for p in dev}
+    assert [p.id for p in datasets.split(pool, "dev")] == [p.id for p in dev]

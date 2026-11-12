@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -177,3 +178,25 @@ def load(name: str) -> list[Problem]:
             continue
         problems.append(Problem(id=f"{name}/{i}", question=question, answer=parse_answer(answer)))
     return problems
+
+
+DEV_SIZE = 100
+SPLIT_SEED = 0
+
+
+def split(problems: list[Problem], part: str) -> list[Problem]:
+    """A fixed train/dev partition of a training pool; "all" returns everything.
+
+    The dev part (DEV_SIZE problems, chosen with a fixed seed) is used to compare
+    training iterations and settings. Held-out benchmarks are never split or tuned on.
+    """
+    if part == "all":
+        return problems
+    order = list(range(len(problems)))
+    random.Random(SPLIT_SEED).shuffle(order)
+    dev = set(order[:DEV_SIZE])
+    if part == "dev":
+        return [p for i, p in enumerate(problems) if i in dev]
+    if part == "train":
+        return [p for i, p in enumerate(problems) if i not in dev]
+    raise ValueError(f"unknown split {part!r}")

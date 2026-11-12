@@ -24,7 +24,7 @@ from typing import Any
 
 from or_verify.eval import prompts
 from or_verify.eval.backend import Backend, Completion, OpenAICompatible, SamplingConfig
-from or_verify.eval.datasets import BENCHMARKS, Problem, load
+from or_verify.eval.datasets import BENCHMARKS, Problem, load, split
 from or_verify.eval.extract import extract_code, parse_result
 from or_verify.eval.report import summarize
 from or_verify.eval.sandbox import DEFAULT_IMAGE, DockerSandbox, Limits, ProcessSandbox, Sandbox
@@ -150,6 +150,12 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     p.add_argument("--top-p", type=float, default=0.95)
     p.add_argument("--max-tokens", type=int, default=4096)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--split",
+        choices=["all", "train", "dev"],
+        default="all",
+        help="train/dev part of a training pool (never used on held-out sets)",
+    )
     p.add_argument("--limit", type=int, help="only the first N problems (smoke tests)")
     p.add_argument("--sandbox", choices=["docker", "process"], default="docker")
     p.add_argument("--wall-seconds", type=float, default=60.0)
@@ -173,7 +179,9 @@ def main(argv: Iterable[str] | None = None) -> None:
     config = SamplingConfig(args.n, args.temperature, args.top_p, args.max_tokens, args.seed)
     backend = OpenAICompatible(args.base_url, args.model, args.api_key_env, args.request_timeout)
 
-    problems = load(args.benchmark)[: args.limit]
+    if args.split != "all" and BENCHMARKS[args.benchmark].split != "train":
+        raise SystemExit(f"{args.benchmark} is a held-out benchmark; it has no train/dev split")
+    problems = split(load(args.benchmark), args.split)[: args.limit]
     args.out.mkdir(parents=True, exist_ok=True)
     samples_path = args.out / "samples.jsonl"
     done = completed_problems(samples_path, config.n)
@@ -202,7 +210,7 @@ def main(argv: Iterable[str] | None = None) -> None:
     run = {
         "benchmark": {"name": benchmark.name, "url": benchmark.url, "sha256": benchmark.sha256,
                       "licence": benchmark.licence, "n_problems": len(problems),
-                      "limit": args.limit},
+                      "limit": args.limit, "split": args.split},
         "model": {"id": args.model, "revision": args.model_revision, "base_url": args.base_url},
         "prompt": {"version": prompts.VERSION,
                    "sha256": hashlib.sha256(prompts.SYSTEM.encode()).hexdigest()},
