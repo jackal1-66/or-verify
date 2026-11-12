@@ -39,9 +39,10 @@ python_version = "3.11"
 files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
-# These solver libraries ship no type information.
-module = ["pyomo.*", "highspy.*", "gurobipy.*"]
+# These solver libraries ship no (or only partial) type information; treat them as Any.
+module = ["pyomo.*", "highspy.*", "gurobipy.*", "ortools.graph.*"]
 ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
