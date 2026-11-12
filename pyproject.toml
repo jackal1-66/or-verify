@@ -40,7 +40,7 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 # These solver libraries ship no (or only partial) type information; treat them as Any.
-module = ["pyomo.*", "highspy.*", "gurobipy.*", "ortools.graph.*", "ortools.math_opt.*"]
+module = ["pyomo.*", "highspy.*", "gurobipy.*", "ortools.graph.*", "ortools.math_opt.*", "ortools.constraint_solver.*"]
 ignore_missing_imports = true
 follow_imports = "skip"
 
