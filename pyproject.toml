@@ -14,6 +14,7 @@ dependencies = [
     "ortools>=9.12",
     "pyomo>=6.8",
     "highspy>=1.8",
+    "openai>=1.40",
 ]
 
 [project.optional-dependencies]
