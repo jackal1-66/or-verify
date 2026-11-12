@@ -143,7 +143,13 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
     p.add_argument("--limit", type=int, help="only the first N problems (smoke tests)")
     p.add_argument("--sandbox", choices=["docker", "process"], default="docker")
     p.add_argument("--wall-seconds", type=float, default=60.0)
-    p.add_argument("--gen-workers", type=int, default=32, help="concurrent requests")
+    # Concurrency must match what the server can hold in its KV cache. With more
+    # requests in flight than that, requests queue in the server; if a queue wait
+    # exceeds the client timeout, the server aborts the request (discarding the work)
+    # and the client retries at the back of the queue: a livelock seen in practice with
+    # 32 x 8 long OptMATH samples on one V100.
+    p.add_argument("--gen-workers", type=int, default=8, help="concurrent problems")
+    p.add_argument("--request-timeout", type=float, default=3600.0, help="seconds")
     p.add_argument("--exec-workers", type=int, default=24, help="concurrent sandboxes")
     return p.parse_args(argv)
 
@@ -155,7 +161,7 @@ def main(argv: Iterable[str] | None = None) -> None:
     limits = Limits(wall_seconds=args.wall_seconds)
     sandbox: Sandbox = DockerSandbox(limits) if args.sandbox == "docker" else ProcessSandbox(limits)
     config = SamplingConfig(args.n, args.temperature, args.top_p, args.max_tokens, args.seed)
-    backend = OpenAICompatible(args.base_url, args.model, args.api_key_env)
+    backend = OpenAICompatible(args.base_url, args.model, args.api_key_env, args.request_timeout)
 
     problems = load(args.benchmark)[: args.limit]
     args.out.mkdir(parents=True, exist_ok=True)
