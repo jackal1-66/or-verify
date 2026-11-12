@@ -48,6 +48,21 @@ Outcome classes, checked in this order: `truncated`, `no_code`, `syntax_error`, 
 `killed`, `runtime_error`, `no_result`, `infeasible`, `unbounded`, `wrong_objective`,
 `correct` (see `eval/scoring.py`).
 
+### Baseline (measured)
+
+Qwen3-4B-Instruct-2507, 8 samples per problem, temperature 0.7, tolerance 1e-4
+(`|pred − ref| / (|ref| + 1)`). Details, outcome shares and caveats in
+[`docs/notes.md`](docs/notes.md#stage-1-baseline--measured).
+
+| benchmark | problems | pass@1 [95% CI] | pass@8 [95% CI] |
+|---|---|---|---|
+| NL4OPT | 245 | 0.312 [0.274, 0.349] | 0.665 [0.604, 0.722] |
+| IndustryOR | 99 | 0.155 [0.107, 0.207] | 0.374 [0.273, 0.475] |
+| MAMO-Complex | 210 | 0.129 [0.094, 0.165] | 0.271 [0.210, 0.333] |
+| OptMATH | 128 | 0.045 [0.017, 0.080] | 0.086 [0.039, 0.141] |
+
+Runtime errors are the largest outcome class on every benchmark (47–73% of samples).
+
 ### Datasets and licences
 
 Downloaded at run time from pinned revisions, never redistributed here.
