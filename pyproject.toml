@@ -49,4 +49,5 @@ testpaths = ["tests"]
 markers = [
     "gurobi: needs gurobipy (size-limited pip licence is enough)",
     "gpu: needs a CUDA GPU; skipped in CI",
+    "docker: needs Docker and the sandbox image (skipped automatically if missing)",
 ]

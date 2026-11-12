@@ -1,0 +1,12 @@
+# Libraries available to model-written programs inside the sandbox image.
+# Same versions as the development environment, so both sandbox backends agree.
+numpy==2.5.4
+scipy==1.18.1
+ortools==9.15.6755
+pyomo==6.10.1
+highspy==1.16.0
+gurobipy==14.0.0
+# PuLP 4 removed positional LpVariable(name, low, up) arguments; models are trained on
+# 2.x-style code, and we want to measure modelling, not API drift.
+PuLP==2.9.0
+packaging==26.3  # needed by pyomo's gurobipy plugin
