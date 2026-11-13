@@ -20,6 +20,7 @@ import ast
 import json
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from or_verify.eval.backend import Completion
@@ -28,6 +29,7 @@ from or_verify.eval.multi_instance import MultiProblem, score_sample
 from or_verify.eval.sandbox import DockerSandbox, Limits
 
 COUNTER = "_orv_counter"
+OUTCOMES = ("robust", "coincidental", "wrong", "crash", "timeout")
 
 
 def _call_name(node: ast.expr) -> str:
@@ -96,23 +98,39 @@ def main() -> None:
     problems = {p["id"]: MultiProblem(**p) for p in json.loads((run / "problems.json").read_text())}
     records = [json.loads(line) for line in (run / "samples.jsonl").read_text().splitlines()]
     sandbox = DockerSandbox(Limits(wall_seconds=90.0))
-    before: Counter[str] = Counter()
-    after: Counter[str] = Counter()
-    for r in records:
+
+    def rescore(r: dict[str, str]) -> dict[str, str] | None:
         code = extract_code(r["completion"])
         fixed = repair(code) if code else None
         if fixed is None:
-            continue
-        before[r["outcome"]] += 1
-        rescored = score_sample(
-            problems[r["problem_id"]], Completion(f"```python\n{fixed}\n```", "stop"), sandbox
-        )
-        after[rescored["outcome"]] += 1
-    print(f"programs with the pattern: {sum(before.values())} of {len(records)}")
-    print("| outcome | before repair | after repair |")
-    print("|---|---|---|")
-    for outcome in ("robust", "coincidental", "wrong", "crash", "timeout"):
-        print(f"| {outcome} | {before[outcome]} | {after[outcome]} |")
+            return None
+        completion = Completion(f"```python\n{fixed}\n```", "stop")
+        after = score_sample(problems[r["problem_id"]], completion, sandbox)["outcome"]
+        return {
+            "problem_id": r["problem_id"],
+            "family": r["family"],
+            "before": r["outcome"],
+            "after": after,
+        }
+
+    with ThreadPoolExecutor(24) as pool:
+        repaired = [x for x in pool.map(rescore, records) if x is not None]
+    with (run / "repair.jsonl").open("w") as f:
+        f.writelines(json.dumps(x) + "\n" for x in repaired)
+
+    print(f"programs with the pattern: {len(repaired)} of {len(records)}")
+    groups = {
+        "all families": repaired,
+        "pills_implicit": [x for x in repaired if x["family"] == "pills_implicit"],
+        "other families": [x for x in repaired if x["family"] != "pills_implicit"],
+    }
+    print("| families | programs | " + " | ".join(f"{o} before → after" for o in OUTCOMES) + " |")
+    print("|---" * (len(OUTCOMES) + 2) + "|")
+    for name, group in groups.items():
+        before = Counter(x["before"] for x in group)
+        after = Counter(x["after"] for x in group)
+        cells = " | ".join(f"{before[o]} → {after[o]}" for o in OUTCOMES)
+        print(f"| {name} | {len(group)} | {cells} |")
 
 
 if __name__ == "__main__":

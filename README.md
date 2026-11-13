@@ -46,22 +46,30 @@ What the table says:
 
 ## Follow-up: checking formulations on perturbed instances
 
-Generated word problems from five families (production, transportation, integer
-covering, knapsack, fixed-charge production) with optima from the tested stage-0 models.
-The model writes `solve(data)`, which is run on the base instance and four perturbed
-instances (`eval/multi_instance.py`). 100 problems × 4 samples:
+Generated word problems from six families (production, transportation, integer covering
+worded explicitly and implicitly on identical data, knapsack, fixed-charge production)
+with optima from the tested stage-0 models. The model writes `solve(data)`, which runs on
+the base instance and four perturbed ones (`eval/multi_instance.py`). 120 problems × 4
+samples:
 
 | model | base-instance pass@1 | robust pass@1 | coincidental share of base passes |
 |---|---|---|---|
-| base | 0.203 | 0.175 | 13.6% |
-| self-trained | 0.268 | 0.223 | 16.8% |
+| base | 0.240 | 0.167 | 30.4% |
+| self-trained | 0.260 | 0.179 | 31.2% |
 
-72% of the programs re-assign a Pyomo `Constraint`/`ConstraintList` to the same attribute
-inside a loop, which silently keeps only the last row. Repairing just that pattern
-mechanically (`scripts/repair_loop_constraints.py`) would raise robust pass@1 to 0.56 and
-0.66, and it accounts for every coincidental pass. The integrality trap I designed caught
-nothing: its wording ("pills cannot be split") was explicit enough that every program
-declared integers. Details in [`docs/notes.md`](docs/notes.md).
+- **Implicit integrality.** When the text says only "how many pills" (as NL4OPT does)
+  instead of "pills cannot be split", over 90% of programs use continuous variables. A
+  single-instance score would be 0.35–0.38; robust pass@1 is 0.00–0.01, and almost every
+  pass is coincidental.
+- **One Pyomo pitfall.** About 71% of programs re-assign a `Constraint` or `ConstraintList`
+  to the same attribute inside a loop, which silently keeps only the last row. Repairing
+  just that (`scripts/repair_loop_constraints.py`) would lift robust pass@1 on the other
+  five families from 0.20 to 0.54 (base). It explains every coincidental pass outside
+  the implicit family, in two independent problem draws.
+- **Self-training does not reliably transfer here:** +0.013 [−0.031, 0.056] robust, and
+  worse on knapsack. A first draw had shown a significant +0.048; it did not replicate.
+
+Details in [`docs/notes.md`](docs/notes.md).
 
 ## Error taxonomy
 
