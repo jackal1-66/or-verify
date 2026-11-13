@@ -43,6 +43,13 @@ class Family:
     describe: Callable[[Data], str]
     schema: str
     optimum: Callable[[Data], float | None]
+    # Problems are drawn from a random stream keyed by this (default: the name), so that
+    # two wordings of the same family can share identical data instances.
+    instance_key: str = ""
+
+    @property
+    def key(self) -> str:
+        return self.instance_key or self.name
 
 
 def perturb(data: Data, rng: random.Random, low: float = 0.8, high: float = 1.2) -> Data:
@@ -224,17 +231,27 @@ def _pills_generate(rng: random.Random) -> Data:
     return _draw_until(draw, lp_integral, "pills")
 
 
-def _pills_describe(d: Data) -> str:
+def _pills_text(d: Data, explicit: bool) -> str:
     lines = [f"A patient takes pills of types {', '.join(d['items'])} to meet daily needs."]
     for i in d["items"]:
         contents = " and ".join(f"{d['content'][n][i]} units of {n}" for n in d["nutrients"])
         lines.append(f"One {i} costs ${d['cost'][i]} and contains {contents}.")
     needs = " and ".join(f"{d['requirement'][n]} units of {n}" for n in d["nutrients"])
+    split = " Pills cannot be split." if explicit else ""
     lines.append(
-        f"The patient needs at least {needs} per day. Pills cannot be split. "
+        f"The patient needs at least {needs} per day.{split} "
         "How many of each pill should the patient take to minimise the daily cost?"
     )
     return " ".join(lines)
+
+
+def _pills_describe(d: Data) -> str:
+    return _pills_text(d, explicit=True)
+
+
+def _pills_describe_implicit(d: Data) -> str:
+    # NL4OPT-style: integrality is implied by "how many pills", never stated.
+    return _pills_text(d, explicit=False)
 
 
 def _pills_optimum(d: Data) -> float | None:
@@ -249,6 +266,18 @@ PILLS = Family(
     "items, nutrients: lists of names; cost[item]: int; content[nutrient][item]: int; "
     "requirement[nutrient]: int. Integer counts of each item; minimise cost.",
     _pills_optimum,
+)
+
+# Same data and trusted optimum, but neither the text nor the schema says the counts are
+# integers: the explicit version turned out to trap nothing (docs/notes.md).
+PILLS_IMPLICIT = Family(
+    "pills_implicit",
+    _pills_generate,
+    _pills_describe_implicit,
+    "items, nutrients: lists of names; cost[item]: int; content[nutrient][item]: int; "
+    "requirement[nutrient]: int. Minimise cost.",
+    _pills_optimum,
+    instance_key="pills",
 )
 
 # ------------------------------------------------------------------------------- knapsack
@@ -383,4 +412,6 @@ FIXED_CHARGE = Family(
     _fixed_charge_value,
 )
 
-FAMILIES = {f.name: f for f in [PRODUCTION, TRANSPORTATION, PILLS, KNAPSACK, FIXED_CHARGE]}
+FAMILIES = {
+    f.name: f for f in [PRODUCTION, TRANSPORTATION, PILLS, PILLS_IMPLICIT, KNAPSACK, FIXED_CHARGE]
+}

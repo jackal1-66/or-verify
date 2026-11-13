@@ -73,10 +73,12 @@ class MultiProblem:
 
 def build_problems(families: list[str], per_family: int, k: int, seed: int) -> list[MultiProblem]:
     problems = []
-    for f_index, name in enumerate(families):
+    for name in families:
         family = FAMILIES[name]
         for i in range(per_family):
-            rng = random.Random(f"{seed}/{f_index}/{i}")  # independent stream per problem
+            # Independent stream per problem, keyed so that the family set and its order
+            # do not change any family's instances, and wordings sharing a key share them.
+            rng = random.Random(f"{seed}/{family.key}/{i}")
             base = family.generate(rng)
             instances = [base, *perturbed_instances(family, base, k, rng)]
             optima = [family.optimum(d) for d in instances]

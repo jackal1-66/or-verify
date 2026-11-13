@@ -116,3 +116,13 @@ def test_summary_coincidence_rate() -> None:
     assert s["coincidence_rate"] == pytest.approx(2 / 3)
     assert s["base_pass@1"]["mean"] == pytest.approx(0.75)
     assert s["robust_pass@1"]["mean"] == pytest.approx(0.25)
+
+
+def test_instances_do_not_depend_on_family_order_and_wordings_share_data() -> None:
+    a = build_problems(["pills", "production"], per_family=2, k=2, seed=0)
+    b = build_problems(["production", "pills_implicit", "pills"], per_family=2, k=2, seed=0)
+    by_id = {p.id: p for p in b}
+    for p in a:
+        assert by_id[p.id].instances == p.instances
+    assert by_id["pills_implicit/0"].instances == by_id["pills/0"].instances
+    assert by_id["pills_implicit/0"].text != by_id["pills/0"].text

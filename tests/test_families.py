@@ -122,3 +122,12 @@ def _shape(data: object) -> object:
     if isinstance(data, list):
         return list(data)
     return type(data).__name__
+
+
+def test_implicit_pills_differ_only_in_wording() -> None:
+    d = fam.PILLS.generate(random.Random(0))
+    assert fam.PILLS_IMPLICIT.optimum(d) == fam.PILLS.optimum(d)
+    explicit, implicit = fam.PILLS.describe(d), fam.PILLS_IMPLICIT.describe(d)
+    assert "cannot be split" in explicit and "cannot be split" not in implicit
+    assert "nteger" not in fam.PILLS_IMPLICIT.schema
+    assert implicit == explicit.replace(" Pills cannot be split.", "")
