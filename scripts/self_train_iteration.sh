@@ -21,15 +21,15 @@ ckpt=$CHECKPOINTS/iter$iteration
 runs=$RUNS/iter$iteration
 here=$(dirname "$0")
 
-pkill -f "vllm serve" || true
-while pgrep -f "vllm serve" >/dev/null; do sleep 2; done
+pkill -f "bin/vllm serve" || true
+while pgrep -f "bin/vllm serve" >/dev/null; do sleep 2; done
 
 python -m or_verify.train.sft --samples "$@" --base-model "$base" --revision "$revision" \
     --out "$ckpt" 2>&1 | tee "$ckpt.train.log"
 
 "$here/serve_vllm.sh" "$ckpt/merged" local >"$ckpt.vllm.log" 2>&1 &
 until curl -sf localhost:8000/v1/models >/dev/null; do
-    if ! pgrep -f "vllm serve" >/dev/null; then echo "vLLM failed to start" >&2; exit 1; fi
+    if ! pgrep -f "bin/vllm serve" >/dev/null; then echo "vLLM failed to start" >&2; exit 1; fi
     sleep 5
 done
 
