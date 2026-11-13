@@ -2,120 +2,238 @@
 
 A small language model learns to write optimisation models, with a solver as the judge.
 
-Status: stages 0 (classic OR models), 1 (evaluator) and 2 (solver-filtered self-training)
-done. Stage 3 (write-up) follows.
+Turning a business problem stated in words into a correct mathematical model is the
+expensive, expert part of operational research. Language models can draft such models
+as code, and optimisation has an unusual advantage for training them: a solver can run
+the code and an optimum can be checked, so correctness is verifiable automatically and
+can serve as a reward. This repository builds that loop end to end on a single 32 GB
+V100: classic models to learn the field (stage 0), an evaluator that runs untrusted
+model-written programs in a sandbox and scores them against reference optima (stage 1),
+and solver-filtered self-training of a 4B-parameter model (stage 2). It measures where
+the verifier signal helps, where it does not, and why.
 
-## Stage 0: classic optimisation models
+Every number below was measured in this repository and can be regenerated with the
+commands under [Reproducing](#reproducing). Longer discussion, concept notes and every
+intermediate result are in [`docs/notes.md`](docs/notes.md).
 
-Each module in `src/or_verify/problems/` builds and solves one model. Its docstring gives
-the full formulation, and a `check()` function verifies feasibility and the objective
-without using the solver. The tests compare against optima computed by hand, a second solver or
-an exact algorithm, and published benchmark optima. Everything measured (the `scripts/`
-output) is in [`docs/notes.md`](docs/notes.md), together with the command that produced it.
+## Results
 
-| Module | Problem | Class | Solvers | What it shows |
-|---|---|---|---|---|
-| `product_mix` | Product mix | LP | Pyomo + HiGHS | Duals as shadow prices, verified as an optimality certificate |
-| `transportation` | Transportation | LP | raw `highspy`, OR-Tools min-cost flow | Total unimodularity: integral without integer variables |
-| `knapsack` | 0/1 knapsack | MILP | MathOpt + HiGHS, Gurobi, DP | LP bound, branch-and-bound, gap tolerance |
-| `assignment` | Assignment | LP | MathOpt + GLOP, OR-Tools assignment | Birkhoff polytope; vertices vs interior solutions |
-| `facility_location` | Capacitated facility location | MILP | Pyomo + HiGHS, Gurobi | Weak vs strong formulation, measured |
-| `bin_packing` | Bin packing | MILP / CP | HiGHS, CP-SAT | Symmetry breaking, MILP vs CP-SAT, measured |
-| `job_shop` | Job-shop scheduling | CP / MILP | CP-SAT, HiGHS | Interval variables vs big-M disjunctions, measured |
-| `shift_rostering` | Shift rostering | CP | CP-SAT | Hard vs soft constraints, elastic coverage |
-| `vehicle_routing` | Capacitated vehicle routing | Routing / MILP | OR-Tools routing, HiGHS (MTZ) | Heuristic gap to proven optimum, measured |
-| `energy_dispatch` | Economic dispatch and unit commitment | LP / MILP | Pyomo + HiGHS | Market prices as duals; prices after fixing a commitment |
-| `oncall_rostering` | On-call rostering for a physics experiment | CP | CP-SAT | Rest time, qualifications, fairness objectives compared |
+Qwen3-4B-Instruct-2507 before and after two rounds of solver-filtered self-training on
+MAMO-EasyLP. Held-out benchmarks were evaluated once, after the checkpoint had been
+chosen on a separate dev split. 8 samples per problem, temperature 0.7, correct if
+`|pred − ref| / (|ref| + 1) < 1e-4`; 95% bootstrap intervals over problems; Δ is the
+paired difference over the same problems.
 
-## Stage 1: the evaluator
+| benchmark | problems | base pass@1 | self-trained pass@1 | Δ pass@1 | base pass@8 | self-trained pass@8 | Δ pass@8 |
+|---|---|---|---|---|---|---|---|
+| NL4OPT | 245 | 0.312 [0.274, 0.349] | 0.631 [0.574, 0.688] | **+0.319** [0.281, 0.357] | 0.665 | 0.718 | +0.053 [0.020, 0.086] |
+| IndustryOR | 99 | 0.155 [0.107, 0.207] | 0.240 [0.169, 0.314] | **+0.085** [0.044, 0.130] | 0.374 | 0.384 | +0.010 [−0.030, 0.051] |
+| MAMO-Complex | 210 | 0.129 [0.094, 0.165] | 0.160 [0.118, 0.204] | **+0.032** [0.010, 0.054] | 0.271 | 0.262 | −0.010 [−0.043, 0.024] |
+| OptMATH | 128 | 0.045 [0.017, 0.080] | 0.036 [0.014, 0.065] | −0.009 [−0.020, 0.001] | 0.086 | 0.086 | 0.000 [−0.039, 0.039] |
+| *dev (MAMO-Easy)* | 100 | 0.380 [0.324, 0.436] | 0.820 [0.746, 0.885] | +0.440 [0.383, 0.496] | 0.790 | 0.880 | +0.090 [0.030, 0.150] |
 
-`src/or_verify/eval/` asks a model for a Python program per problem, runs every program
-in an isolated container, and scores it against the reference optimum.
+What the table says:
 
-```
-benchmark (pinned, sha256) -> prompt -> model (OpenAI-compatible API: local vLLM or hosted)
-  -> extract code -> ast.parse -> Docker sandbox (no network, rlimits) -> RESULT line
-  -> outcome (one of 11 classes) -> pass@k with bootstrap CIs -> run.json
-```
+- **Self-training made the model reliable, not more capable.** pass@1 rose towards the
+  base model's pass@8; pass@8 itself barely moved outside NL4OPT. Training only on the
+  model's own verified successes cannot teach what it never gets right.
+- **Transfer follows similarity to the training pool.** NL4OPT, made of short word
+  problems with small LPs like the training pool, doubles. OptMATH, with large
+  scheduling, routing and facility problems, does not move.
+- **No GRPO**, by decision: after one round of self-training, 78% of training problems give
+  all 8 samples the same reward, so a group-relative policy gradient would get zero signal
+  from them. The reasoning and numbers are in the notes.
 
-```bash
-docker build --network host -f sandbox/Dockerfile -t or-verify-sandbox:1 .
-VLLM_VENV=... scripts/serve_vllm.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554
-scripts/baseline.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554 runs/baseline/qwen3-4b
-```
+## Error taxonomy
 
-Outcome classes, checked in this order: `truncated`, `no_code`, `syntax_error`, `timeout`,
-`killed`, `runtime_error`, `no_result`, `infeasible`, `unbounded`, `wrong_objective`,
-`correct` (see `eval/scoring.py`).
+Every sample gets exactly one outcome, checked in this order (`eval/scoring.py`):
+`truncated` (hit the token limit), `no_code`, `syntax_error` (`ast.parse`, never
+executed), `timeout`, `killed` (memory), `runtime_error`, `no_result` (no valid
+`RESULT` line), `infeasible` / `unbounded` (reported but the reference has an optimum),
+`wrong_objective`, `correct`. Shares of all samples, base → self-trained:
 
-### Baseline (measured)
+| benchmark | runtime error | wrong objective | correct | syntax error | truncated | infeasible + unbounded | other |
+|---|---|---|---|---|---|---|---|
+| NL4OPT | 46.9% → 12.4% | 15.8% → 23.1% | 31.2% → 63.1% | 0.6% → 0.8% | 0.1% → 0.0% | 5.1% → 0.6% | 0.4% → 0.1% |
+| IndustryOR | 54.0% → 42.3% | 20.8% → 27.8% | 15.5% → 24.0% | 1.4% → 1.5% | 4.4% → 4.0% | 3.5% → 0.4% | 0.3% → 0.0% |
+| MAMO-Complex | 65.8% → 61.1% | 17.1% → 19.8% | 12.9% → 16.0% | 1.4% → 2.4% | 0.3% → 0.4% | 2.4% → 0.2% | 0.1% → 0.0% |
+| OptMATH | 72.9% → 76.2% | 13.2% → 13.0% | 4.5% → 3.6% | 5.8% → 5.6% | 2.8% → 1.6% | 0.7% → 0.1% | 0.1% → 0.0% |
 
-Qwen3-4B-Instruct-2507, 8 samples per problem, temperature 0.7, tolerance 1e-4
-(`|pred − ref| / (|ref| + 1)`). Details, outcome shares and caveats in
-[`docs/notes.md`](docs/notes.md#stage-1-baseline--measured).
+The base model mostly fails to produce a *running* program. On NL4OPT, 32% of its
+runtime errors are a single Pyomo habit, `Var(within=X, domain=X)`, which self-training
+removes completely. After training, more programs run to completion, so more modelling
+errors surface as wrong objectives instead of crashes: fewer crashes is not the same as
+more correct. No correct answer in any run came from a program that imported no solver
+library.
 
-| benchmark | problems | pass@1 [95% CI] | pass@8 [95% CI] |
-|---|---|---|---|
-| NL4OPT | 245 | 0.312 [0.274, 0.349] | 0.665 [0.604, 0.722] |
-| IndustryOR | 99 | 0.155 [0.107, 0.207] | 0.374 [0.273, 0.475] |
-| MAMO-Complex | 210 | 0.129 [0.094, 0.165] | 0.271 [0.210, 0.333] |
-| OptMATH | 128 | 0.045 [0.017, 0.080] | 0.086 [0.039, 0.141] |
+## Three failures, examined by hand
 
-Runtime errors are the largest outcome class on every benchmark (47–73% of samples).
+Reproduced by `scripts/failure_examples.py runs/heldout/selftrain-iter2`.
+
+**1. The model agrees with one "corrected" benchmark and not the other (IndustryOR 21).**
+A clothing factory chooses weekly production of three garments, each made on its own
+special equipment with a weekly fixed cost. The self-trained model answers 21,500 in
+8/8 samples. SIRL's corrected release says 21,500; OptiMind's expert-cleaned release
+says 24,000, for identical question text. Solving it by hand under both readings:
+
+| reading of "weekly fixed costs for the three special equipment" | optimum | plan |
+|---|---|---|
+| paid only if the equipment is used (binary on/off, fixed-charge MILP) | 24,000 | 250 casual clothes only |
+| always paid | 21,500 | 100 shirts, 200 casual clothes |
+
+The problem comes from a textbook integer-programming chapter, where this is the
+classic fixed-charge construct (the same binary linking as facility opening in
+`problems/facility_location.py`), so 24,000 is the intended answer. The model
+consistently writes the naive reading, and one benchmark release rewards it. Ambiguous
+statements make some benchmark scores coin-flips between conventions. Measured across
+releases (`scripts/reference_disagreement.py`), the two corrected sets disagree on 4 of
+62 IndustryOR and 10 of 57 OptMATH problems with identical text.
+
+**2. Strict inequalities (NL4OPT).** "The number of vans used must exceed the number of
+minibuses" becomes `vans > minibuses`, which Pyomo rejects: an LP or MILP
+feasible set must be closed. For integer variables the standard form is
+`vans >= minibuses + 1`. Of the self-trained model's 243 NL4OPT runtime errors, 115 are
+strict inequalities. Applying only that one-line rewrite to the 60 that have the simple
+single-line form makes 44 of them exactly correct (NL4OPT 23: 160, the reference).
+Self-training cannot fix this: the base model almost never writes the correct form,
+so there are no verified samples to learn it from.
+
+**3. The right answer for the wrong reason (NL4OPT 195).** A man buys pills of two
+supplements to meet iron and calcium needs at minimum cost. The model declares the pill
+counts as continuous variables, and its program is scored correct: the LP optimum
+(8 pills of A, cost 16) happens to be integral. Raising the iron requirement from 40 to
+42 exposes it:
+
+| | iron ≥ 40 (benchmark) | iron ≥ 42 |
+|---|---|---|
+| model's program (continuous) | 16.0 | 16.8 (8.4 pills) |
+| same program with integer variables | 16.0 | 18.0 |
+
+A verifier that checks one objective value on one data instance cannot tell these apart.
+Re-solving each program on perturbed copies of the data would.
+
+## Limitations
+
+- **One model, one training seed.** The intervals reflect which problems are in each
+  benchmark, not variance between training runs. A second seed could move the smaller
+  gains (MAMO-Complex +0.032) by a similar amount.
+- **Small, noisy benchmarks.** 99–245 problems each, with documented reference errors and
+  disagreement between corrected releases (example 1). A different release or a 1e-6
+  tolerance changes absolute scores; the comparisons here are always on the same release
+  and tolerance.
+- **An easy training pool.** MAMO-EasyLP was the only openly licensed pool with answers.
+  OptMATH-Train (licence unknown) and OR-Instruct-3K (CC-BY-NC) were deliberately not used.
+  The held-out gains shrink as problems get harder.
+- **Objective-only verification.** A program is "correct" if one number matches, which
+  admits right-for-the-wrong-reason programs (example 3) and inherits reference errors
+  (example 1).
+- **One prompt.** Prompt v2 was chosen on the training pool's dev data. It names Pyomo
+  first and the model uses Pyomo in 90–99% of samples, so other prompts or libraries could
+  give different error profiles. Five IndustryOR problems were looked at in a smoke test
+  before the prompt was fixed; all later iteration used the training pool only.
+- **Sandbox strength.** Docker isolation (no network, read-only filesystem, resource
+  limits, unprivileged user) is appropriate for a model's own mistakes, not for
+  adversarial code; containers share the host kernel.
+- **Sampling is reproducible in distribution, not byte for byte.** vLLM requests are
+  seeded, but fp16 kernels are not batch-invariant.
+
+## With far more compute
+
+1. **A harder, openly licensed training pool**: generate word problems from parametric
+   families like the stage-0 models, with optima known by construction and data
+   perturbed per instance. Measure its reward-variance profile first; GRPO is worth it
+   only if many groups mix successes and failures.
+2. **GRPO with a staged reward** (runs → solver proves a status → objective matches → also
+   matches on perturbed instances) on that pool, compared with self-training at equal
+   GPU-hours.
+3. **Multi-instance verification as the reward**: score a formulation on several perturbed
+   data instances, so that lucky integrality (example 3) earns nothing.
+4. **Teach what the model never produces**: strict inequalities, `abs` linearisation,
+   fixed-charge links. This needs signal from outside the model's own successes, e.g.
+   distillation from a larger model on the training pool, or expert hint libraries.
+5. **Larger bases and repeated runs**: 14B–32B models with QLoRA, several training seeds,
+   and more samples per problem to tighten pass@k estimates.
+
+## Repository
+
+| Path | Content |
+|---|---|
+| `src/or_verify/problems/` | Stage 0: eleven classic OR models (LP, MILP, CP-SAT, routing), each with its formulation in the docstring and a solver-independent `check()` |
+| `src/or_verify/eval/` | Stage 1: datasets, prompt, Docker sandbox, scoring, pass@k statistics, runner, report |
+| `src/or_verify/train/` | Stage 2: selection of verified samples, LoRA fine-tuning in fp16 |
+| `sandbox/` | Image in which model-written programs run |
+| `scripts/` | Measurement scripts; each prints a table quoted in the notes or here |
+| `tests/` | `pytest`; markers `docker`, `network`, `gurobi`, `gpu` |
+
+### Stage 0 models
+
+| Module | Problem | What it shows (measured where noted) |
+|---|---|---|
+| `product_mix` | Product mix LP | Duals as shadow prices, checked as an optimality certificate |
+| `transportation` | Transportation LP | Total unimodularity; cross-checked by min-cost flow |
+| `knapsack` | 0/1 knapsack | LP bound, branch-and-bound, gap; DP and Gurobi cross-checks |
+| `assignment` | Assignment | Birkhoff polytope: integral optimum from a continuous LP |
+| `facility_location` | Capacitated facility location | Weak vs strong formulation: LP gap and node counts |
+| `bin_packing` | Bin packing | Symmetry breaking; MILP vs CP-SAT |
+| `job_shop` | Job-shop scheduling | Interval variables vs big-M; FT06 optimum 55 |
+| `shift_rostering` | Shift rostering | Hard vs soft constraints, elastic coverage |
+| `vehicle_routing` | Capacitated vehicle routing | Routing heuristic vs exact MTZ MILP |
+| `energy_dispatch` | Economic dispatch, unit commitment | Prices as duals; prices with fixed commitment |
+| `oncall_rostering` | On-call rostering for a physics experiment | Rest time, qualifications; min-max vs L1 vs lexicographic fairness |
 
 ### Datasets and licences
 
-Downloaded at run time from pinned revisions, never redistributed here.
+Downloaded at run time from pinned revisions, verified by SHA-256, never redistributed.
 
-| Name | Source file | Problems | Licence |
+| Name | Source | Problems | Licence |
 |---|---|---|---|
 | `nl4opt` | SIRL corrected NL4OPT (HF `chenyitian-shanshu/ORLMBenchmark`) | 245 | Apache-2.0 mirror; NL4Opt MIT |
 | `industryor` | OptiMind cleaned IndustryOR (`microsoft/OptiGuide`) | 99 | MIT; IndustryOR Apache-2.0 |
 | `optmath` | OptiMind cleaned OptMATH | 128 | MIT; OptMATH Apache-2.0 |
 | `mamo_complex` | OptiMind cleaned MAMO-ComplexLP | 210 | MIT; MAMO CC-BY-SA-4.0 |
-| `industryor_sirl` | SIRL corrected IndustryOR | 100 | Apache-2.0 |
-| `optmath_sirl` | SIRL OptMATH-Bench | 166 | Apache-2.0 |
-| `mamo_easy` | SIRL corrected MAMO-EasyLP (training pool, not evaluated) | 642 | Apache-2.0 mirror; MAMO CC-BY-SA-4.0 |
+| `industryor_sirl` | SIRL corrected IndustryOR (comparison only) | 100 | Apache-2.0 |
+| `optmath_sirl` | SIRL OptMATH-Bench (comparison only) | 166 | Apache-2.0 |
+| `mamo_easy` | SIRL corrected MAMO-EasyLP (training pool: 542 train, 100 dev) | 642 | Apache-2.0 mirror; MAMO CC-BY-SA-4.0 |
 
-## Stage 2: solver-filtered self-training
+No held-out problem has word-8-gram Jaccard similarity above 0.01 with any training
+problem (`scripts/contamination.py`).
 
-Sample 8 programs per training problem, keep those the sandboxed solver verifies (and
-that actually import a solver), LoRA-fine-tune the base model on them, repeat. Two
-iterations on MAMO-EasyLP (542 training problems), selected on a 100-problem dev split,
-then evaluated once on the held-out benchmarks. Qwen3-4B-Instruct-2507, LoRA r = 16, fp16
-on one V100. Details in [`docs/notes.md`](docs/notes.md).
+## Reproducing
 
-| held-out benchmark | base pass@1 | self-trained pass@1 | paired Δ [95% CI] |
-|---|---|---|---|
-| NL4OPT | 0.312 | 0.631 | +0.319 [0.281, 0.357] |
-| IndustryOR | 0.155 | 0.240 | +0.085 [0.044, 0.130] |
-| MAMO-Complex | 0.129 | 0.160 | +0.032 [0.010, 0.054] |
-| OptMATH | 0.045 | 0.036 | −0.009 [−0.020, 0.001] |
-
-pass@8 is essentially unchanged except on NL4OPT: the model became more reliable at what
-it could already do, not more capable.
-
-## Layout
-
-| Path | Content |
-|---|---|
-| `src/or_verify/problems/` | Stage 0 models |
-| `src/or_verify/eval/` | Stage 1 evaluator |
-| `src/or_verify/train/` | Stage 2 data selection and LoRA fine-tuning |
-| `sandbox/` | Image in which model-written programs run |
-| `scripts/` | Measurement scripts; each prints the Markdown table quoted in `docs/notes.md` |
-| `tests/` | `pytest` suite; tests marked `gurobi` need `gurobipy`, tests marked `gpu` need CUDA |
-
-## Development
+Hardware used: one Tesla V100-PCIE-32GB, Python 3.12. The V100 (compute capability 7.0)
+needs torch's cu126 wheels and vLLM 0.9.2; newer builds dropped Volta.
 
 ```bash
-pip install -e ".[gurobi,dev]"
+# environments: the project, and vLLM in its own virtualenv (it pins its own torch)
+pip install -e ".[gurobi,dev,train]" --extra-index-url https://download.pytorch.org/whl/cu126
+python -m venv venv-vllm && venv-vllm/bin/pip install "vllm==0.9.2" "transformers>=4.53,<4.54"
+docker build --network host -f sandbox/Dockerfile -t or-verify-sandbox:1 .
+
+# checks
 ruff check . && ruff format --check . && mypy && pytest -m "not gpu"
+
+# stage 1 baseline
+VLLM_VENV=venv-vllm scripts/serve_vllm.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554 &
+scripts/baseline.sh Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c01a7cc42f958dc650907174af0554 runs/baseline/qwen3-4b-instruct-2507
+
+# stage 2: iteration-0 samples from the base model, then two self-training iterations
+python -m or_verify.eval.run --benchmark mamo_easy --split train --n 8 \
+    --model Qwen/Qwen3-4B-Instruct-2507 --model-revision cdbee75f17c01a7cc42f958dc650907174af0554 \
+    --out runs/selftrain/iter0/train-samples --gen-workers 24
+export CHECKPOINTS=checkpoints/selftrain RUNS=runs/selftrain VLLM_VENV=venv-vllm
+scripts/self_train_iteration.sh 1 runs/selftrain/iter0/train-samples/samples.jsonl
+scripts/self_train_iteration.sh 2 runs/selftrain/iter{0,1}/train-samples/samples.jsonl
+scripts/baseline.sh checkpoints/selftrain/iter2/merged local runs/heldout/selftrain-iter2
+
+# comparisons and analyses
+python scripts/compare_runs.py runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/heldout/selftrain-iter2/nl4opt base iter2
+python scripts/failure_examples.py runs/heldout/selftrain-iter2
 ```
 
-Measured with Python 3.12, OR-Tools 9.15, HiGHS 1.16.0, Pyomo 6.10.1 and Gurobi 14.0.0
-(the size-limited licence bundled with the pip wheel: at most 2000 variables and 2000
-constraints).
+Each run directory holds `samples.jsonl` (every completion, program output and outcome)
+and `run.json` (model and revision, dataset URL and SHA-256, prompt hash, sampling
+settings, sandbox image, package versions, the git commits that produced the samples,
+and the metrics).
 
 ## Licence
 
