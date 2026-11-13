@@ -257,6 +257,11 @@ scripts/baseline.sh checkpoints/selftrain/iter2/merged local runs/heldout/selftr
 # comparisons and analyses
 python scripts/compare_runs.py runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/heldout/selftrain-iter2/nl4opt base iter2
 python scripts/failure_examples.py runs/heldout/selftrain-iter2
+
+# follow-up: perturbed-instance checks (serves each model in turn)
+scripts/multi_instance_compare.sh checkpoints/selftrain/iter2/merged runs/multi-v2
+python scripts/integrality_wording.py runs/multi-v2/base runs/multi-v2/selftrain-iter2
+python scripts/repair_loop_constraints.py runs/multi-v2/base
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)
