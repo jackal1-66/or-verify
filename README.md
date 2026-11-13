@@ -44,6 +44,25 @@ What the table says:
   all 8 samples the same reward, so a group-relative policy gradient would get zero signal
   from them. The reasoning and numbers are in the notes.
 
+## Follow-up: checking formulations on perturbed instances
+
+Generated word problems from five families (production, transportation, integer
+covering, knapsack, fixed-charge production) with optima from the tested stage-0 models.
+The model writes `solve(data)`, which is run on the base instance and four perturbed
+instances (`eval/multi_instance.py`). 100 problems × 4 samples:
+
+| model | base-instance pass@1 | robust pass@1 | coincidental share of base passes |
+|---|---|---|---|
+| base | 0.203 | 0.175 | 13.6% |
+| self-trained | 0.268 | 0.223 | 16.8% |
+
+72% of the programs re-assign a Pyomo `Constraint`/`ConstraintList` to the same attribute
+inside a loop, which silently keeps only the last row. Repairing just that pattern
+mechanically (`scripts/repair_loop_constraints.py`) would raise robust pass@1 to 0.56 and
+0.66, and it accounts for every coincidental pass. The integrality trap I designed caught
+nothing: its wording ("pills cannot be split") was explicit enough that every program
+declared integers. Details in [`docs/notes.md`](docs/notes.md).
+
 ## Error taxonomy
 
 Every sample gets exactly one outcome, checked in this order (`eval/scoring.py`):
@@ -146,8 +165,9 @@ Re-solving each program on perturbed copies of the data would.
 2. **GRPO with a staged reward** (runs → solver proves a status → objective matches → also
    matches on perturbed instances) on that pool, compared with self-training at equal
    GPU-hours.
-3. **Multi-instance verification as the reward**: score a formulation on several perturbed
-   data instances, so that lucky integrality (example 3) earns nothing.
+3. **Multi-instance verification as the reward** (the evaluator now exists:
+   `eval/multi_instance.py`): credit a formulation only if it is right on every perturbed
+   instance, so coincidental passes earn nothing.
 4. **Teach what the model never produces**: strict inequalities, `abs` linearisation,
    fixed-charge links. This needs signal from outside the model's own successes, e.g.
    distillation from a larger model on the training pool, or expert hint libraries.
@@ -159,7 +179,8 @@ Re-solving each program on perturbed copies of the data would.
 | Path | Content |
 |---|---|
 | `src/or_verify/problems/` | Stage 0: eleven classic OR models (LP, MILP, CP-SAT, routing), each with its formulation in the docstring and a solver-independent `check()` |
-| `src/or_verify/eval/` | Stage 1: datasets, prompt, Docker sandbox, scoring, pass@k statistics, runner, report |
+| `src/or_verify/eval/` | Stage 1: datasets, prompt, Docker sandbox, scoring, pass@k statistics, runner, report; `multi_instance.py` for perturbed-instance checks |
+| `src/or_verify/families.py` | Generated word-problem families with trusted optima and perturbations |
 | `src/or_verify/train/` | Stage 2: selection of verified samples, LoRA fine-tuning in fp16 |
 | `sandbox/` | Image in which model-written programs run |
 | `scripts/` | Measurement scripts; each prints a table quoted in the notes or here |
