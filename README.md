@@ -1,5 +1,8 @@
 # or-verify
 
+**Disclaimer**: this exercise has a pure educational target and has been developed using both Anthropic LLMs 
+and local LLMs (such as Kimi K3).
+
 A small language model learns to write optimisation models, with a solver as the judge.
 
 Turning a business problem stated in words into a correct mathematical model is the
