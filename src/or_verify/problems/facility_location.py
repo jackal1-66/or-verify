@@ -232,7 +232,7 @@ def example() -> Instance:
     Opening site 0 (100) and serving both customers from it (5 + 8) costs 113.
     Site 1 alone: 120 + 9 + 4 = 133. Both: 220 + 5 + 4 = 229. Site 0 has room (cap 20).
     Weak LP: y_0 = 20/20 = 1 already, so the bound is 113 too. The tiny case shows no
-    gap; the gap appears on larger instances (see tests and docs/notes.md).
+    gap; the gap appears on larger instances (``scripts/facility_location_gap.py``).
     """
     return Instance(
         fixed_cost=[100, 120],

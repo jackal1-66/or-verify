@@ -16,8 +16,8 @@ and solver-filtered self-training of a 4B-parameter model (stage 2). It measures
 the verifier signal helps, where it does not, and why.
 
 Every number below was measured in this repository and can be regenerated with the
-commands under [Reproducing](#reproducing). Longer discussion, concept notes and every
-intermediate result are in [`docs/notes.md`](docs/notes.md).
+commands under [Reproducing](#reproducing); each script in `scripts/` prints the table it
+produced.
 
 ## Results
 
@@ -45,7 +45,7 @@ What the table says:
   scheduling, routing and facility problems, does not move.
 - **No GRPO**, by decision: after one round of self-training, 78% of training problems give
   all 8 samples the same reward, so a group-relative policy gradient would get zero signal
-  from them. The reasoning and numbers are in the notes.
+  from them (measured on the training-set samples of each self-training iteration).
 
 ## Follow-up: checking formulations on perturbed instances
 
@@ -72,7 +72,8 @@ samples:
 - **Self-training does not reliably transfer here:** +0.013 [−0.031, 0.056] robust, and
   worse on knapsack. A first draw had shown a significant +0.048; it did not replicate.
 
-Details in [`docs/notes.md`](docs/notes.md).
+Produced by `scripts/multi_instance_compare.sh`, `scripts/integrality_wording.py` and
+`scripts/repair_loop_constraints.py`.
 
 ## Error taxonomy
 
@@ -194,7 +195,7 @@ Re-solving each program on perturbed copies of the data would.
 | `src/or_verify/families.py` | Generated word-problem families with trusted optima and perturbations |
 | `src/or_verify/train/` | Stage 2: selection of verified samples, LoRA fine-tuning in fp16 |
 | `sandbox/` | Image in which model-written programs run |
-| `scripts/` | Measurement scripts; each prints a table quoted in the notes or here |
+| `scripts/` | Measurement scripts; each prints the table it produced |
 | `tests/` | `pytest`; markers `docker`, `network`, `gurobi`, `gpu` |
 
 ### Stage 0 models

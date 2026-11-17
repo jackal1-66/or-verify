@@ -2,7 +2,7 @@
 
 Usage: python scripts/facility_location_gap.py [--solver highs|gurobi] [--plain]
 ``--plain`` (gurobi only) turns off presolve and cuts to isolate the formulation's effect.
-Prints a Markdown table; the numbers in docs/notes.md come from this script.
+Prints a Markdown table of the measurements.
 """
 
 import argparse

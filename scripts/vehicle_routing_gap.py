@@ -1,7 +1,7 @@
 """Gap of OR-Tools' routing heuristic to the proven optimum (MTZ MILP) on small CVRPs.
 
 Usage: python scripts/vehicle_routing_gap.py
-Prints a Markdown table; the numbers in docs/notes.md come from this script.
+Prints a Markdown table of the measurements.
 """
 
 from or_verify.problems import vehicle_routing as vrp

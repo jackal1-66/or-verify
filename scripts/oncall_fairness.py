@@ -4,7 +4,7 @@ Two scenarios: the plain synthetic run, and the same run where one person (P01) 
 for 18 of the 28 days and so cannot reach a fair share whatever the roster.
 
 Usage: python scripts/oncall_fairness.py [--time-limit 30]
-Prints a Markdown table; the numbers in docs/notes.md come from this script.
+Prints a Markdown table of the measurements.
 """
 
 import argparse

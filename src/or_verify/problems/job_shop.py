@@ -40,7 +40,7 @@ makes both rows slack by ``M/2``, so the root bound ignores machine conflicts en
 and is just the longest job. The number of binaries grows quadratically in the
 operations per machine. On FT06 (6x6) HiGHS still proves the optimum in under a second;
 from 10x5 upwards it no longer closes the gap within 30 s while CP-SAT proves optimality
-in seconds (measured in ``scripts/job_shop_engines.py``, see docs/notes.md). This is why
+in seconds (measured in ``scripts/job_shop_engines.py``). This is why
 scheduling is usually done with CP, and why MILP scheduling models use time-indexed
 formulations instead when they must.
 

@@ -4,7 +4,7 @@ Random Taillard-style instances: every job visits every machine once, in random 
 with durations uniform in 1..99.
 
 Usage: python scripts/job_shop_engines.py [--time-limit 30]
-Prints a Markdown table; the numbers in docs/notes.md come from this script.
+Prints a Markdown table of the measurements.
 """
 
 import argparse

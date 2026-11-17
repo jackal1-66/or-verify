@@ -1,7 +1,7 @@
 """Compare MILP (HiGHS) and CP-SAT on bin packing, with and without symmetry breaking.
 
 Usage: python scripts/bin_packing_engines.py [--time-limit 20]
-Prints a Markdown table; the numbers in docs/notes.md come from this script.
+Prints a Markdown table of the measurements.
 """
 
 import argparse

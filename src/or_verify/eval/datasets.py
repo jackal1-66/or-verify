@@ -5,7 +5,7 @@ SHA-256 before use, and cached under ``$OR_VERIFY_DATA`` (default
 ``~/.cache/or-verify``). The data is never committed to this repository.
 
 Several public benchmarks have wrong reference answers. Two groups published corrected
-releases, and they disagree with each other (measured in docs/notes.md):
+releases, and they disagree with each other (``scripts/reference_disagreement.py``):
 
 * SIRL (Chen et al., 2025, arXiv:2505.11792) corrected NL4OPT, IndustryOR and MAMO; the
   files are mirrored with an Apache-2.0 licence on the Hugging Face dataset

@@ -269,7 +269,7 @@ PILLS = Family(
 )
 
 # Same data and trusted optimum, but neither the text nor the schema says the counts are
-# integers: the explicit version turned out to trap nothing (docs/notes.md).
+# integers: with the explicit wording every program declared integers, so it trapped nothing.
 PILLS_IMPLICIT = Family(
     "pills_implicit",
     _pills_generate,
