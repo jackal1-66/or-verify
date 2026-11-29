@@ -1,8 +1,10 @@
 import itertools
 import json
 import random
+from typing import Any
 
 import pytest
+from ortools.math_opt.python import mathopt
 
 from or_verify import families as fam
 from or_verify.problems import knapsack
@@ -131,3 +133,22 @@ def test_implicit_pills_differ_only_in_wording() -> None:
     assert "cannot be split" in explicit and "cannot be split" not in implicit
     assert "nteger" not in fam.PILLS_IMPLICIT.schema
     assert implicit == explicit.replace(" Pills cannot be split.", "")
+
+
+def test_trusted_milp_optima_are_proven_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A reference solved only to the default 1e-4 gap could disagree with a correct
+    # program by as much as the scoring tolerance.
+    seen: list[object] = []
+    solve = mathopt.solve
+
+    def recording_solve(*args: Any, **kwargs: Any) -> Any:
+        seen.append(kwargs.get("params"))
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(mathopt, "solve", recording_solve)
+    for name in ("pills", "fixed_charge"):
+        fam.FAMILIES[name].optimum(fam.FAMILIES[name].generate(random.Random(0)))
+    assert seen
+    assert all(p is fam.EXACT for p in seen)
+    assert fam.EXACT.relative_gap_tolerance == 0.0
+    assert fam.EXACT.absolute_gap_tolerance == 0.0

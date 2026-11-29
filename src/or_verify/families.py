@@ -35,6 +35,11 @@ from or_verify.problems import knapsack, product_mix, transportation
 
 Data = dict[str, Any]
 
+# Trusted optima are proven exactly, not to the solver's default relative MIP gap (1e-4,
+# the same size as the scoring tolerance): otherwise a reference could sit just inside
+# the gap while a correct program's answer sits just outside the tolerance.
+EXACT = mathopt.SolveParameters(relative_gap_tolerance=0.0, absolute_gap_tolerance=0.0)
+
 
 @dataclass(frozen=True)
 class Family:
@@ -203,7 +208,7 @@ def cover_optimum(d: Data, integer: bool = True) -> tuple[float, list[float]] | 
             sum(d["content"][n][i] * x[i] for i in d["items"]) >= d["requirement"][n]
         )
     model.minimize(sum(d["cost"][i] * x[i] for i in d["items"]))
-    result = mathopt.solve(model, mathopt.SolverType.HIGHS)
+    result = mathopt.solve(model, mathopt.SolverType.HIGHS, params=EXACT)
     if result.termination.reason != mathopt.TerminationReason.OPTIMAL:
         return None
     return result.objective_value(), [result.variable_values(x[i]) for i in d["items"]]
@@ -353,7 +358,7 @@ def fixed_charge_optimum(
         else sum(d["setup_cost"][p] * y[p] for p in P)
     )
     model.maximize(sum(d["margin"][p] * x[p] for p in P) - setup)
-    result = mathopt.solve(model, mathopt.SolverType.HIGHS)
+    result = mathopt.solve(model, mathopt.SolverType.HIGHS, params=EXACT)
     if result.termination.reason != mathopt.TerminationReason.OPTIMAL:
         return None
     return result.objective_value(), {p: round(result.variable_values(x[p])) for p in P}
