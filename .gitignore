@@ -7,7 +7,7 @@ venv/
 .ruff_cache/
 .pytest_cache/
 .env
-# Large artefacts live outside the repo (see README, "Where things live").
+# Large artefacts (run outputs, checkpoints, downloaded data) live outside the repository.
 runs/
 checkpoints/
 data/

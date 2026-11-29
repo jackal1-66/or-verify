@@ -11,7 +11,7 @@ STATUSES = {"optimal", "infeasible", "unbounded"}
 
 
 def extract_code(completion: str) -> str | None:
-    """The last fenced code block, preferring ```python ones; None if there is no block.
+    """The last fenced code block tagged ```python, ```py or untagged; None if there is none.
 
     The last block, because models that "think aloud" often show fragments first and
     the full program at the end. An unterminated block (output cut off) counts as none.

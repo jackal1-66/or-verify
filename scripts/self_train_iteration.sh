@@ -21,6 +21,7 @@ ckpt=$CHECKPOINTS/iter$iteration
 runs=$RUNS/iter$iteration
 here=$(dirname "$0")
 
+mkdir -p "$CHECKPOINTS" "$RUNS"  # tee below writes next to $ckpt before training creates it
 pkill -f "bin/vllm serve" || true
 while pgrep -f "bin/vllm serve" >/dev/null; do sleep 2; done
 
