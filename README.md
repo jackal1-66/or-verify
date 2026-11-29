@@ -72,7 +72,8 @@ samples:
 - **Self-training does not reliably transfer here:** +0.013 [−0.031, 0.056] robust, and
   worse on knapsack. A first draw had shown a significant +0.048; it did not replicate.
 
-Produced by `scripts/multi_instance_compare.sh`, `scripts/integrality_wording.py` and
+Produced by `scripts/multi_instance_compare.sh`, `scripts/compare_multi_instance.py`
+(paired differences, per family), `scripts/integrality_wording.py` and
 `scripts/repair_loop_constraints.py`.
 
 ## Error taxonomy
@@ -90,12 +91,31 @@ executed), `timeout`, `killed` (memory), `runtime_error`, `no_result` (no valid
 | MAMO-Complex | 65.8% → 61.1% | 17.1% → 19.8% | 12.9% → 16.0% | 1.4% → 2.4% | 0.3% → 0.4% | 2.4% → 0.2% | 0.1% → 0.0% |
 | OptMATH | 72.9% → 76.2% | 13.2% → 13.0% | 4.5% → 3.6% | 5.8% → 5.6% | 2.8% → 1.6% | 0.7% → 0.1% | 0.1% → 0.0% |
 
-The base model mostly fails to produce a *running* program. On NL4OPT, 32% of its
-runtime errors are a single Pyomo habit, `Var(within=X, domain=X)`, which self-training
-removes completely. After training, more programs run to completion, so more modelling
-errors surface as wrong objectives instead of crashes: fewer crashes is not the same as
-more correct. No correct answer in any run came from a program that imported no solver
-library.
+The base model mostly fails to produce a *running* program. After training, more
+programs run to completion, so more modelling errors surface as wrong objectives instead
+of crashes: fewer crashes is not the same as more correct. No correct answer in any run
+came from a program that imported no solver library.
+
+Why programs crash on NL4OPT, read from the error message (`eval/errors.py`,
+`scripts/runtime_errors.py`, which prints this for every benchmark):
+
+| cause | base | self-trained |
+|---|---|---|
+| `Var(within=X, domain=X)` | 297 (32%) | 0 |
+| `NameError`, mostly invented classes (`ContinuousVariable`) | 259 (28%) | 3 (1%) |
+| `AttributeError` | 206 (22%) | 5 (2%) |
+| strict inequality `a > b` (example 2 below) | 58 (6%) | 115 (47%) |
+| no solution found, and the program read one anyway | 91 (10%) | 113 (47%) |
+| other | 8 (1%) | 7 (3%) |
+| all runtime errors | 919 | 243 |
+
+Self-training removes the API habits completely and none of the modelling ones. The last
+row is mostly a protocol failure, not a modelling one: 17 NL4OPT problems (7%) have an
+infeasible reference, and both models get 1 of their 136 samples right. In 73 (base)
+and 96 (self-trained) of those samples the solver found no feasible solution, as the
+reference says, and the program crashed loading one instead of printing
+`"status": "infeasible"`. Handling that case alone would add up to +0.037 (base) and
++0.049 (self-trained) NL4OPT pass@1.
 
 ## Three failures, examined by hand
 
@@ -191,7 +211,7 @@ Re-solving each program on perturbed copies of the data would.
 | Path | Content |
 |---|---|
 | `src/or_verify/problems/` | Stage 0: eleven classic OR models (LP, MILP, CP-SAT, routing), each with its formulation in the docstring and a solver-independent `check()` |
-| `src/or_verify/eval/` | Stage 1: datasets, prompt, Docker sandbox, scoring, pass@k statistics, runner, report; `multi_instance.py` for perturbed-instance checks |
+| `src/or_verify/eval/` | Stage 1: datasets, prompt, Docker sandbox, scoring, runtime-error causes, pass@k statistics, runner, report; `multi_instance.py` for perturbed-instance checks |
 | `src/or_verify/families.py` | Generated word-problem families with trusted optima and perturbations |
 | `src/or_verify/train/` | Stage 2: selection of verified samples, LoRA fine-tuning in fp16 |
 | `sandbox/` | Image in which model-written programs run |
@@ -261,9 +281,11 @@ scripts/baseline.sh checkpoints/selftrain/iter2/merged local runs/heldout/selftr
 # comparisons and analyses
 python scripts/compare_runs.py runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/heldout/selftrain-iter2/nl4opt base iter2
 python scripts/failure_examples.py runs/heldout/selftrain-iter2
+python scripts/runtime_errors.py runs/baseline/qwen3-4b-instruct-2507 runs/heldout/selftrain-iter2 base self-trained
 
 # follow-up: perturbed-instance checks (serves each model in turn)
 scripts/multi_instance_compare.sh checkpoints/selftrain/iter2/merged runs/multi-v2
+python scripts/compare_multi_instance.py runs/multi-v2/base runs/multi-v2/selftrain-iter2 base self-trained
 python scripts/integrality_wording.py runs/multi-v2/base runs/multi-v2/selftrain-iter2
 python scripts/repair_loop_constraints.py runs/multi-v2/base
 ```
