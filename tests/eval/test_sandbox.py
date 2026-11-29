@@ -4,7 +4,14 @@ import subprocess
 
 import pytest
 
-from or_verify.eval.sandbox import DEFAULT_IMAGE, DockerSandbox, Limits, ProcessSandbox, Sandbox
+from or_verify.eval.sandbox import (
+    DEFAULT_IMAGE,
+    DockerSandbox,
+    Limits,
+    ProcessSandbox,
+    Sandbox,
+    SandboxError,
+)
 
 
 def _docker_image_available() -> bool:
@@ -106,3 +113,22 @@ def test_docker_fork_bomb_is_contained() -> None:
     )
     result = DockerSandbox(FAST).run(code)
     assert result.timed_out or result.killed or result.runner_status == "exception"
+
+
+@docker
+@pytest.mark.docker
+def test_docker_failure_raises_instead_of_scoring_the_program() -> None:
+    # A missing image must not be recorded as the model's runtime error.
+    box = DockerSandbox(FAST, image="or-verify-sandbox:no-such-tag")
+    with pytest.raises(SandboxError, match="exit 125"):
+        box.run("print('hello')\n")
+
+
+@docker
+@pytest.mark.docker
+def test_program_exit_code_125_is_still_the_programs() -> None:
+    # The runner cannot report after os._exit; without docker's own message this is the
+    # program's doing, and must be scored, not raised.
+    result = DockerSandbox(FAST).run("import os\nos._exit(125)\n")
+    assert result.exit_code == 125
+    assert result.runner_status is None

@@ -23,6 +23,10 @@ Two backends share one interface (``Sandbox.run(code) -> Execution``):
 Why not ``unshare``/``bwrap``: on this project's development machine unprivileged user
 namespaces are restricted by AppArmor, so both fail; Docker was available.
 
+A failure of Docker itself (daemon unreachable, image missing, container not created)
+raises ``SandboxError`` instead of returning an ``Execution``: it says nothing about the
+program, and scored as one it would silently turn every sample into a runtime error.
+
 Output is written to temporary files whose size is capped with ``RLIMIT_FSIZE`` on the
 child (the docker client, or the Python child), so a program printing gigabytes cannot
 exhaust the harness's memory.
@@ -67,6 +71,15 @@ class Execution:
     seconds: float
     runner_status: str | None  # "ok" | "exit" | "exception"; None if the runner never reported
     solver_modules: tuple[str, ...]
+
+
+class SandboxError(RuntimeError):
+    """The sandbox itself failed; the program was never run."""
+
+
+# `docker run` exits with 125 when the daemon refuses the container and with 126/127 when
+# the command cannot be started in it; it then prints "docker: Error response ...".
+_DOCKER_FAILURE_CODES = (125, 126, 127)
 
 
 class Sandbox(Protocol):
@@ -135,10 +148,19 @@ class DockerSandbox:
             subprocess.run(["docker", "kill", name], capture_output=True, check=False)
 
         # Container start-up takes about a second; allow for it before killing from outside.
-        return _execute(
+        execution = _execute(
             command, code, limits, preexec_fn=limit_client_output, cwd=None, env=None,
             kill=kill, grace_seconds=15.0,
         )  # fmt: skip
+        # The runner always reports unless it never started (or the program bypassed it
+        # with os._exit, which cannot also make docker print its own error).
+        if (
+            execution.runner_status is None
+            and execution.exit_code in _DOCKER_FAILURE_CODES
+            and "docker:" in execution.stderr
+        ):
+            raise SandboxError(f"docker failed (exit {execution.exit_code}): {execution.stderr}")
+        return execution
 
 
 def _execute(
