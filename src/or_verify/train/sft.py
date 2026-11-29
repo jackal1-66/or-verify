@@ -2,6 +2,8 @@
 
     python -m or_verify.train.sft --samples runs/.../train-samples/samples.jsonl \\
         --base-model Qwen/Qwen3-4B-Instruct-2507 --revision <sha> --out checkpoints/iter1
+    python -m or_verify.train.sft --multi-run runs/multi-train/base --accept robust \
+        --base-model Qwen/Qwen3-4B-Instruct-2507 --revision <sha> --out checkpoints/robust
 
 LoRA
 ----
@@ -37,6 +39,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 import torch
 from peft import LoraConfig, get_peft_model
@@ -44,9 +47,18 @@ from torch.amp.grad_scaler import GradScaler
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from transformers.tokenization_utils_base import PreTrainedTokenizerBase
 
-from or_verify.eval import prompts
+from or_verify.eval import multi_instance, prompts
 from or_verify.eval.datasets import load, split
-from or_verify.train.data import Example, build_examples, read_samples, select, write_examples
+from or_verify.eval.multi_instance import MultiProblem
+from or_verify.train.data import (
+    Example,
+    build_examples,
+    build_multi_examples,
+    read_samples,
+    select,
+    subsample,
+    write_examples,
+)
 
 IGNORE = -100
 
@@ -267,8 +279,18 @@ def merge(base_model: str, revision: str, adapter: Path, out: Path) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("--samples", type=Path, nargs="+", required=True, help="samples.jsonl files")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--samples", type=Path, nargs="+", help="samples.jsonl files")
+    source.add_argument(
+        "--multi-run", type=Path, help="a multi-instance run directory (generated problems)"
+    )
     p.add_argument("--pool", default="mamo_easy", help="training pool the samples came from")
+    p.add_argument(
+        "--accept",
+        nargs="+",
+        help='outcomes to train on (default: "correct"; for --multi-run, "robust")',
+    )
+    p.add_argument("--max-examples", type=int, help="seeded subsample to this many examples")
     p.add_argument("--base-model", required=True)
     p.add_argument("--revision", required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -278,22 +300,15 @@ def main() -> None:
     p.add_argument("--max-per-problem", type=int, default=4)
     args = p.parse_args()
 
-    for path in args.samples:
-        run = json.loads((path.parent / "run.json").read_text())
-        if run["prompt"]["sha256"] != hashlib.sha256(prompts.SYSTEM.encode()).hexdigest():
-            raise SystemExit(f"{path} was sampled with a different prompt; refusing to train")
     config = SFTConfig(
         base_model=args.base_model, revision=args.revision, epochs=args.epochs,
         learning_rate=args.learning_rate, lora_rank=args.lora_rank, lora_alpha=2 * args.lora_rank,
         max_per_problem=args.max_per_problem,
     )  # fmt: skip
-    records = [r for path in args.samples for r in read_samples(path)]
-    chosen = select(records, config.max_per_problem, config.seed)
-    problems = split(load(args.pool), "train")
-    train_ids = {p.id for p in problems}
-    if any(r["problem_id"] not in train_ids for r in chosen):
-        raise SystemExit("samples include problems outside the training split")
-    examples = build_examples(chosen, problems)
+    if args.multi_run is not None:
+        records, examples = _multi_run_examples(args, config)
+    else:
+        records, examples = _benchmark_examples(args, config)
     write_examples(examples, args.out / "examples.jsonl")
     print(
         f"{len(records)} samples -> {len(examples)} examples from "
@@ -302,6 +317,50 @@ def main() -> None:
     )
     train(examples, config, args.out)
     merge(config.base_model, config.revision, args.out / "adapter", args.out / "merged")
+
+
+def _choose(records: list[dict[str, Any]], args: argparse.Namespace, config: SFTConfig,
+            accept: list[str]) -> list[dict[str, Any]]:  # fmt: skip
+    chosen = select(records, config.max_per_problem, config.seed, accept)
+    if args.max_examples is not None:
+        if args.max_examples > len(chosen):
+            raise SystemExit(f"only {len(chosen)} examples selected, < --max-examples")
+        chosen = subsample(chosen, args.max_examples, config.seed)
+    return chosen
+
+
+def _benchmark_examples(
+    args: argparse.Namespace, config: SFTConfig
+) -> tuple[list[dict[str, Any]], list[Example]]:
+    for path in args.samples:
+        run = json.loads((path.parent / "run.json").read_text())
+        if run["prompt"]["sha256"] != hashlib.sha256(prompts.SYSTEM.encode()).hexdigest():
+            raise SystemExit(f"{path} was sampled with a different prompt; refusing to train")
+    records = [r for path in args.samples for r in read_samples(path)]
+    chosen = _choose(records, args, config, args.accept or ["correct"])
+    problems = split(load(args.pool), "train")
+    train_ids = {p.id for p in problems}
+    if any(r["problem_id"] not in train_ids for r in chosen):
+        raise SystemExit("samples include problems outside the training split")
+    return records, build_examples(chosen, problems)
+
+
+def _multi_run_examples(
+    args: argparse.Namespace, config: SFTConfig
+) -> tuple[list[dict[str, Any]], list[Example]]:
+    run = json.loads((args.multi_run / "run.json").read_text())
+    version = run.get("prompt", {}).get("version")
+    if version is None:
+        raise SystemExit(f"{args.multi_run} does not record its prompt; refusing to train")
+    sha = hashlib.sha256(multi_instance.SYSTEMS[version].encode()).hexdigest()
+    if run["prompt"]["sha256"] != sha:
+        raise SystemExit(f"{args.multi_run} prompt {version} has changed since it was sampled")
+    problems = [
+        MultiProblem(**p) for p in json.loads((args.multi_run / "problems.json").read_text())
+    ]
+    records = read_samples(args.multi_run / "samples.jsonl")
+    chosen = _choose(records, args, config, args.accept or ["robust"])
+    return records, build_multi_examples(chosen, problems, version)
 
 
 if __name__ == "__main__":
