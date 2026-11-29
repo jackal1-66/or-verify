@@ -39,10 +39,11 @@ def evaluate_problem(
     sandbox: Sandbox,
     config: SamplingConfig,
     exec_pool: ThreadPoolExecutor,
+    prompt: str = prompts.VERSION,
 ) -> list[dict[str, Any]]:
     # Per-problem seed: reproducible, and independent of the order problems are run in.
     seed = config.seed + int(problem.id.rsplit("/", 1)[1])
-    completions = backend.complete(prompts.messages(problem), config, seed)
+    completions = backend.complete(prompts.messages(problem, prompt), config, seed)
     futures = [exec_pool.submit(score_sample, problem, c, sandbox) for c in completions]
     records = []
     for i, future in enumerate(futures):
@@ -157,6 +158,7 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
         help="train/dev part of a training pool (never used on held-out sets)",
     )
     p.add_argument("--limit", type=int, help="only the first N problems (smoke tests)")
+    p.add_argument("--prompt", choices=sorted(prompts.SYSTEMS), default=prompts.VERSION)
     p.add_argument("--sandbox", choices=["docker", "process"], default="docker")
     p.add_argument("--wall-seconds", type=float, default=60.0)
     # Concurrency must match what the server can hold in its KV cache. With more
@@ -184,6 +186,10 @@ def main(argv: Iterable[str] | None = None) -> None:
     problems = split(load(args.benchmark), args.split)[: args.limit]
     args.out.mkdir(parents=True, exist_ok=True)
     samples_path = args.out / "samples.jsonl"
+    prompt_sha = hashlib.sha256(prompts.SYSTEMS[args.prompt].encode()).hexdigest()
+    previous = args.out / "run.json"
+    if previous.exists() and json.loads(previous.read_text())["prompt"]["sha256"] != prompt_sha:
+        raise SystemExit(f"{args.out} was sampled with another prompt; refusing to mix them")
     done = completed_problems(samples_path, config.n)
     todo = [p for p in problems if p.id not in done]
     print(f"{args.benchmark}: {len(problems)} problems, {len(done)} already done", file=sys.stderr)
@@ -194,7 +200,8 @@ def main(argv: Iterable[str] | None = None) -> None:
         ThreadPoolExecutor(args.gen_workers) as gen_pool,
     ):
         futures: list[Future[list[dict[str, Any]]]] = [
-            gen_pool.submit(evaluate_problem, p, backend, sandbox, config, exec_pool) for p in todo
+            gen_pool.submit(evaluate_problem, p, backend, sandbox, config, exec_pool, args.prompt)
+            for p in todo
         ]
         for i, future in enumerate(futures, 1):
             records = future.result()
@@ -212,8 +219,7 @@ def main(argv: Iterable[str] | None = None) -> None:
                       "licence": benchmark.licence, "n_problems": len(problems),
                       "limit": args.limit, "split": args.split},
         "model": {"id": args.model, "revision": args.model_revision, "base_url": args.base_url},
-        "prompt": {"version": prompts.VERSION,
-                   "sha256": hashlib.sha256(prompts.SYSTEM.encode()).hexdigest()},
+        "prompt": {"version": args.prompt, "sha256": prompt_sha},
         "sampling": dataclasses.asdict(config),
         "limits": dataclasses.asdict(limits),
         "environment": env,

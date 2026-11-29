@@ -78,3 +78,23 @@ def test_sample_commits_accumulate_across_resumes(tmp_path: Path) -> None:
     run_json.write_text(json.dumps({"environment": {"sample_commits": ["aaa"]}}))
     assert sample_commits(run_json, "bbb", generated_now=True) == ["aaa", "bbb"]
     assert sample_commits(run_json, "bbb", generated_now=False) == ["aaa"]  # re-report only
+
+
+def test_evaluate_problem_sends_the_requested_prompt() -> None:
+    from or_verify.eval import prompts
+
+    seen: list[str] = []
+
+    class Recording:
+        def complete(
+            self, messages: list[dict[str, str]], config: SamplingConfig, seed: int
+        ) -> list[Completion]:
+            seen.append(messages[0]["content"])
+            return [Completion(PROSE, "stop")]
+
+    problem = Problem(id="t/0", question="Wyndor", answer=36.0)
+    config = SamplingConfig(n=1)
+    with ThreadPoolExecutor(1) as pool:
+        evaluate_problem(problem, Recording(), ProcessSandbox(), config, pool, "v3")
+        evaluate_problem(problem, Recording(), ProcessSandbox(), config, pool)
+    assert seen == [prompts.SYSTEM_V3, prompts.SYSTEM]

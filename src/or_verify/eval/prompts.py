@@ -1,12 +1,24 @@
-"""The instructions given to the model. Changing the text changes results: bump VERSION."""
+"""The instructions given to the model. Changing the text changes results: add a version.
+
+v1 described the RESULT line in words; models then wrote it literally inside Python (a
+syntax error) or printed a Python dict instead of JSON. v2 gives the exact code. v3 adds
+one sentence, ``INFEASIBILITY``: on NL4OPT's infeasible problems, programs crashed reading
+a solution the solver had not found instead of reporting it (``scripts/runtime_errors.py``).
+v2 stays the default, so every recorded run reproduces; pass ``--prompt v3`` to use it.
+"""
 
 from or_verify.eval.datasets import Problem
 
-# v1 described the RESULT line in words; models then wrote it literally inside Python
-# (a syntax error) or printed a Python dict instead of JSON. v2 gives the exact code.
-VERSION = "v2"
+VERSION = "v2"  # the default
 
-SYSTEM = """\
+# Shared with the multi-instance prompt, so both protocols test the same intervention.
+INFEASIBILITY = (
+    "Check the solver's termination status before reading any value from the model: if "
+    "the solver reports the model infeasible or unbounded, report that status instead of "
+    "reading a solution."
+)
+
+SYSTEM_V2 = """\
 You are an expert in operations research and mathematical optimisation.
 Given an optimisation problem described in natural language, write one self-contained \
 Python program that formulates it as a mathematical model and solves it with a solver.
@@ -23,9 +35,16 @@ objective is the optimal objective value as a float, or None if there is no opti
 
 Respond with a single ```python code block and nothing else."""
 
+_RESPOND = "\n\nRespond with a single ```python code block and nothing else."
+assert SYSTEM_V2.endswith(_RESPOND)
+SYSTEM_V3 = SYSTEM_V2.removesuffix(_RESPOND) + "\n\n" + INFEASIBILITY + _RESPOND
 
-def messages(problem: Problem) -> list[dict[str, str]]:
+SYSTEMS = {"v2": SYSTEM_V2, "v3": SYSTEM_V3}
+SYSTEM = SYSTEMS[VERSION]
+
+
+def messages(problem: Problem, version: str = VERSION) -> list[dict[str, str]]:
     return [
-        {"role": "system", "content": SYSTEM},
+        {"role": "system", "content": SYSTEMS[version]},
         {"role": "user", "content": problem.question},
     ]
