@@ -7,7 +7,7 @@ import pytest
 from ortools.math_opt.python import mathopt
 
 from or_verify import families as fam
-from or_verify.problems import knapsack
+from or_verify.problems import knapsack, product_mix
 
 
 @pytest.mark.parametrize("name", sorted(fam.FAMILIES))
@@ -26,9 +26,11 @@ def test_perturbations_keep_structure_and_feasibility(name: str) -> None:
     family = fam.FAMILIES[name]
     rng = random.Random(0)
     base = family.generate(rng)
-    for p in fam.perturbed_instances(family, base, 4, rng):
+    instances = fam.perturbed_instances(family, base, 4, rng)
+    for p in instances:
         assert _shape(p) == _shape(base)
-        assert family.optimum(p) is not None
+    infeasible = sum(family.optimum(p) is None for p in instances)
+    assert infeasible == round(4 * family.infeasible_share)
 
 
 def _brute_force_cover(d: fam.Data) -> float:
@@ -152,3 +154,54 @@ def test_trusted_milp_optima_are_proven_exactly(monkeypatch: pytest.MonkeyPatch)
     assert all(p is fam.EXACT for p in seen)
     assert fam.EXACT.relative_gap_tolerance == 0.0
     assert fam.EXACT.absolute_gap_tolerance == 0.0
+
+
+def _commitments_fit(d: dict[str, Any]) -> bool:
+    return all(
+        sum(d["usage"][r][p] * d["commitment"][p] for p in d["products"]) <= d["capacity"][r]
+        for r in d["resources"]
+    )
+
+
+def test_commitments_optimum_matches_independent_checks() -> None:
+    # Substituting y = x - commitment gives a plain product mix (solved with Pyomo) with
+    # capacities reduced by what the contracts use, plus the contracts' fixed profit.
+    rng = random.Random(3)
+    base = fam.COMMITMENTS.generate(rng)
+    seen_infeasible = 0
+    for d in [base, *(fam.perturb(base, rng) for _ in range(30))]:
+        P, R = d["products"], d["resources"]
+        optimum = fam.commitments_optimum(d)
+        assert (optimum is not None) == _commitments_fit(d)
+        if optimum is None:
+            seen_infeasible += 1
+            continue
+        used = {r: sum(d["usage"][r][p] * d["commitment"][p] for p in P) for r in R}
+        shifted = product_mix.Instance(
+            {p: float(d["profit"][p]) for p in P},
+            {(r, p): float(d["usage"][r][p]) for r in R for p in P},
+            {r: float(d["capacity"][r] - used[r]) for r in R},
+        )
+        fixed = sum(d["profit"][p] * d["commitment"][p] for p in P)
+        assert optimum == pytest.approx(product_mix.solve(shifted).objective + fixed, rel=1e-9)
+    assert 0 < seen_infeasible < 31
+
+
+def test_commitments_perturbations_have_the_required_infeasible_share() -> None:
+    rng = random.Random(0)
+    base = fam.COMMITMENTS.generate(rng)
+    assert _commitments_fit(base)
+    # Ignoring the contracts changes the base optimum: dropping them is caught at once.
+    relaxed = fam.commitments_optimum(base, honour_commitments=False)
+    assert relaxed is not None and relaxed > fam.commitments_optimum(base) + 1e-6  # type: ignore[operator]
+    instances = fam.perturbed_instances(fam.COMMITMENTS, base, 4, rng)
+    assert sum(not _commitments_fit(d) for d in instances) == 2
+
+
+def test_families_without_infeasible_share_draw_only_feasible_perturbations() -> None:
+    for name, family in fam.FAMILIES.items():
+        if family.infeasible_share:
+            continue
+        rng = random.Random(1)
+        instances = fam.perturbed_instances(family, family.generate(rng), 4, rng)
+        assert all(family.optimum(d) is not None for d in instances), name

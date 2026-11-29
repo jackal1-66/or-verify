@@ -24,6 +24,7 @@ coincidence rate: the share of base-correct samples that are not robust.
 import argparse
 import ast
 import dataclasses
+import hashlib
 import json
 import random
 import sys
@@ -34,6 +35,7 @@ from typing import Any
 
 from or_verify.eval.backend import Backend, Completion, OpenAICompatible, SamplingConfig
 from or_verify.eval.extract import extract_code
+from or_verify.eval.prompts import INFEASIBILITY
 from or_verify.eval.run import environment
 from or_verify.eval.sandbox import DockerSandbox, Limits, ProcessSandbox, Sandbox
 from or_verify.eval.scoring import PRIMARY_TOLERANCE, objective_matches
@@ -42,7 +44,7 @@ from or_verify.families import FAMILIES, Data, perturbed_instances
 
 INSTANCE_PREFIX = "ORV_INSTANCE "
 
-SYSTEM = """\
+SYSTEM_V1 = """\
 You are an expert in operations research and mathematical optimisation.
 Given an optimisation problem described in natural language, write a self-contained \
 Python program that defines a function solve(data). It must build the mathematical model \
@@ -62,13 +64,23 @@ scipy, numpy. No network and no file access.
 Respond with a single ```python code block and nothing else."""
 
 
+_RESPOND = "\n\nRespond with a single ```python code block and nothing else."
+assert SYSTEM_V1.endswith(_RESPOND)
+# v2 adds the benchmark prompt v3's sentence on checking the termination status.
+SYSTEMS = {
+    "v1": SYSTEM_V1,
+    "v2": SYSTEM_V1.removesuffix(_RESPOND) + "\n\n" + INFEASIBILITY + _RESPOND,
+}
+PROMPT_VERSION = "v1"  # the default; every run before the infeasible family used it
+
+
 @dataclass(frozen=True)
 class MultiProblem:
     id: str
     family: str
     text: str
     instances: list[Data]  # instances[0] is the base instance shown to the model
-    optima: list[float]
+    optima: list[float | None]  # None: the instance is infeasible (never the base one)
 
 
 def build_problems(families: list[str], per_family: int, k: int, seed: int) -> list[MultiProblem]:
@@ -82,20 +94,19 @@ def build_problems(families: list[str], per_family: int, k: int, seed: int) -> l
             base = family.generate(rng)
             instances = [base, *perturbed_instances(family, base, k, rng)]
             optima = [family.optimum(d) for d in instances]
-            assert all(o is not None for o in optima)  # perturbed_instances guarantees it
-            values = [float(o) for o in optima if o is not None]
+            assert optima[0] is not None  # every family draws a feasible base instance
             text = family.describe(base)
-            problems.append(MultiProblem(f"{name}/{i}", name, text, instances, values))
+            problems.append(MultiProblem(f"{name}/{i}", name, text, instances, optima))
     return problems
 
 
-def messages(problem: MultiProblem) -> list[dict[str, str]]:
+def messages(problem: MultiProblem, version: str = PROMPT_VERSION) -> list[dict[str, str]]:
     family = FAMILIES[problem.family]
     user = (
         f"{problem.text}\n\nData structure: {family.schema}\n\n"
         f"Data for this problem:\n```json\n{json.dumps(problem.instances[0], indent=1)}\n```"
     )
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+    return [{"role": "system", "content": SYSTEMS[version]}, {"role": "user", "content": user}]
 
 
 def driver(instances: list[Data]) -> str:
@@ -136,8 +147,13 @@ def parse_instances(stdout: str, n: int) -> list[dict[str, Any] | None]:
     return results
 
 
-def instance_correct(result: dict[str, Any] | None, optimum: float, tol: float) -> bool:
-    if result is None or result.get("status") != "optimal":
+def instance_correct(result: dict[str, Any] | None, optimum: float | None, tol: float) -> bool:
+    if result is None:
+        return False
+    if optimum is None:
+        # Known infeasible (not merely "no reference"), so "unbounded" is wrong too.
+        return result.get("status") == "infeasible"
+    if result.get("status") != "optimal":
         return False
     objective = result.get("objective")
     return isinstance(objective, float) and objective_matches(objective, optimum, tol)
@@ -232,6 +248,7 @@ def main() -> None:
     p.add_argument("--perturbations", type=int, default=4)
     p.add_argument("--n", type=int, default=4, help="samples per problem")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--prompt", choices=sorted(SYSTEMS), default=PROMPT_VERSION)
     p.add_argument("--sandbox", choices=["docker", "process"], default="docker")
     p.add_argument("--gen-workers", type=int, default=16)
     p.add_argument("--exec-workers", type=int, default=24)
@@ -248,7 +265,9 @@ def main() -> None:
 
     def evaluate(index_problem: tuple[int, MultiProblem]) -> list[dict[str, Any]]:
         index, problem = index_problem
-        completions = backend.complete(messages(problem), config, seed=args.seed + index)
+        completions = backend.complete(
+            messages(problem, args.prompt), config, seed=args.seed + index
+        )
         futures = [exec_pool.submit(score_sample, problem, c, sandbox) for c in completions]
         return [f.result() | {"sample": i} for i, f in enumerate(futures)]
 
@@ -268,6 +287,8 @@ def main() -> None:
         "families": args.families, "per_family": args.per_family,
         "perturbations": args.perturbations, "sampling": dataclasses.asdict(config),
         "limits": dataclasses.asdict(limits), "tolerance": PRIMARY_TOLERANCE,
+        "prompt": {"version": args.prompt,
+                   "sha256": hashlib.sha256(SYSTEMS[args.prompt].encode()).hexdigest()},
         "environment": environment(args.sandbox),
         "metrics": summarize(records),
     }  # fmt: skip

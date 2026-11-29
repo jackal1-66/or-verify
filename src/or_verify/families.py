@@ -13,7 +13,8 @@ Every family offers:
 * ``generate(rng)``: a base instance (a JSON-serialisable dict);
 * ``describe(data)``: the problem in words, with the numbers;
 * ``schema``: how ``data`` is laid out, given to the model so it can write ``solve(data)``;
-* ``optimum(data)``: the trusted optimal objective, or None if infeasible.
+* ``optimum(data)``: the trusted optimal objective, or None if infeasible;
+* ``infeasible_share``: the share of perturbed instances drawn infeasible (default none).
 
 Integer families draw their *base* instance so that the LP relaxation happens to be
 integral (``trap=True``): the round-numbered situation of textbook word problems, where
@@ -51,6 +52,9 @@ class Family:
     # Problems are drawn from a random stream keyed by this (default: the name), so that
     # two wordings of the same family can share identical data instances.
     instance_key: str = ""
+    # Share of perturbed instances that must be infeasible (0: infeasible draws are
+    # redrawn). A formulation is then also checked on whether it *reports* infeasibility.
+    infeasible_share: float = 0.0
 
     @property
     def key(self) -> str:
@@ -75,13 +79,27 @@ def perturb(data: Data, rng: random.Random, low: float = 0.8, high: float = 1.2)
 
 
 def perturbed_instances(family: Family, base: Data, k: int, rng: random.Random) -> list[Data]:
-    """k feasible perturbations of the base instance (infeasible draws are redrawn)."""
+    """k perturbations of the base instance, ``round(k * infeasible_share)`` of them
+    infeasible and the rest feasible, in the order drawn (surplus draws are discarded)."""
+    want_infeasible = round(k * family.infeasible_share)
+    feasible: list[Data] = []
+    infeasible: list[Data] = []
     out: list[Data] = []
-    while len(out) < k:
+    for _ in range(MAX_TRIES):
+        if len(out) == k:
+            return out
         candidate = perturb(base, rng)
-        if family.optimum(candidate) is not None:
+        group, quota = (
+            (feasible, k - want_infeasible)
+            if family.optimum(candidate) is not None
+            else (infeasible, want_infeasible)
+        )
+        if len(group) < quota:
+            group.append(candidate)
             out.append(candidate)
-    return out
+    if len(out) == k:
+        return out
+    raise RuntimeError(f"{family.name}: no {k} perturbations with the required feasibility")
 
 
 MAX_TRIES = 10_000
@@ -417,6 +435,94 @@ FIXED_CHARGE = Family(
     _fixed_charge_value,
 )
 
+# ---------------------------------------------------------- production with commitments
+
+
+def commitments_optimum(d: Data, honour_commitments: bool = True) -> float | None:
+    """Product-mix LP with minimum deliveries ``x_p >= commitment_p``; None if infeasible.
+
+    With non-negative usage, producing exactly the commitments is the cheapest plan in
+    every resource, so the LP is feasible iff that plan fits: an independent check.
+    """
+    model = mathopt.Model()
+    P = d["products"]
+    lower = {p: d["commitment"][p] if honour_commitments else 0 for p in P}
+    x = {p: model.add_variable(lb=lower[p]) for p in P}
+    for r in d["resources"]:
+        model.add_linear_constraint(sum(d["usage"][r][p] * x[p] for p in P) <= d["capacity"][r])
+    model.maximize(sum(d["profit"][p] * x[p] for p in P))
+    result = mathopt.solve(model, mathopt.SolverType.HIGHS, params=EXACT)
+    reason = result.termination.reason
+    if reason == mathopt.TerminationReason.INFEASIBLE:
+        return None
+    if reason != mathopt.TerminationReason.OPTIMAL:
+        raise RuntimeError(f"commitments LP ended with {reason}")
+    return float(result.objective_value())
+
+
+def _commitments_generate(rng: random.Random) -> Data:
+    def draw() -> Data:
+        products, resources = _letters(3), ["machining", "assembly", "steel"][: rng.randint(2, 3)]
+        usage = {r: {p: rng.randint(1, 6) for p in products} for r in resources}
+        commitment = {p: rng.randint(5, 30) for p in products}
+        # Commitments alone use 80-95% of every resource: feasible, but a +-20%
+        # perturbation of the numbers often is not.
+        load = {r: sum(usage[r][p] * commitment[p] for p in products) for r in resources}
+        return {
+            "products": products,
+            "resources": resources,
+            "profit": {p: rng.randint(10, 60) for p in products},
+            "usage": usage,
+            "capacity": {r: math.ceil(load[r] / rng.uniform(0.80, 0.95)) for r in resources},
+            "commitment": commitment,
+        }
+
+    def commitments_matter(d: Data) -> bool:
+        # Ignoring the contracts must change the base optimum, or a model that drops
+        # them would pass the base instance by coincidence.
+        right, relaxed = commitments_optimum(d), commitments_optimum(d, honour_commitments=False)
+        return right is not None and relaxed is not None and abs(relaxed - right) > 1e-6
+
+    return _draw_until(draw, commitments_matter, "commitments")
+
+
+def _commitments_describe(d: Data) -> str:
+    lines = [f"A workshop makes products {', '.join(d['products'])}."]
+    for p in d["products"]:
+        uses = ", ".join(f"{d['usage'][r][p]} units of {r}" for r in d["resources"])
+        lines.append(
+            f"Each unit of product {p} earns a profit of ${d['profit'][p]} and uses {uses}."
+        )
+    caps = ", ".join(f"{d['capacity'][r]} units of {r}" for r in d["resources"])
+    contracts = ", ".join(f"{d['commitment'][p]} units of {p}" for p in d["products"])
+    lines.append(
+        f"Each week the workshop has {caps} available. It has signed contracts to deliver at "
+        f"least {contracts} this week. Fractional production quantities are allowed. How much "
+        "of each product should be made to maximise weekly profit?"
+    )
+    return " ".join(lines)
+
+
+COMMITMENTS = Family(
+    "commitments",
+    _commitments_generate,
+    _commitments_describe,
+    "products, resources: lists of names; profit[product]: int; usage[resource][product]: int; "
+    "capacity[resource]: int; commitment[product]: int (minimum units to deliver). Fractional "
+    "quantities allowed; maximise profit.",
+    commitments_optimum,
+    infeasible_share=0.5,
+)
+
 FAMILIES = {
-    f.name: f for f in [PRODUCTION, TRANSPORTATION, PILLS, PILLS_IMPLICIT, KNAPSACK, FIXED_CHARGE]
+    f.name: f
+    for f in [
+        PRODUCTION,
+        TRANSPORTATION,
+        PILLS,
+        PILLS_IMPLICIT,
+        KNAPSACK,
+        FIXED_CHARGE,
+        COMMITMENTS,
+    ]
 }

@@ -1,7 +1,13 @@
 import pytest
 
 from or_verify.eval.backend import Completion
-from or_verify.eval.multi_instance import build_problems, parse_instances, score_sample, summarize
+from or_verify.eval.multi_instance import (
+    build_problems,
+    instance_correct,
+    parse_instances,
+    score_sample,
+    summarize,
+)
 from or_verify.eval.sandbox import Limits, ProcessSandbox
 from or_verify.families import PILLS, PRODUCTION
 
@@ -126,3 +132,53 @@ def test_instances_do_not_depend_on_family_order_and_wordings_share_data() -> No
         assert by_id[p.id].instances == p.instances
     assert by_id["pills_implicit/0"].instances == by_id["pills/0"].instances
     assert by_id["pills_implicit/0"].text != by_id["pills/0"].text
+
+
+COMMITMENTS_TEMPLATE = """```python
+import pyomo.environ as pyo
+def solve(data):
+    m = pyo.ConcreteModel()
+    P = data["products"]
+    m.x = pyo.Var(P, bounds=lambda m, p: (data["commitment"][p], None))
+    m.c = pyo.ConstraintList()
+    for r in data["resources"]:
+        m.c.add(sum(data["usage"][r][p] * m.x[p] for p in P) <= data["capacity"][r])
+    m.o = pyo.Objective(expr=sum(data["profit"][p] * m.x[p] for p in P), sense=pyo.maximize)
+{solve}
+```"""
+
+CHECKS_STATUS = """    res = pyo.SolverFactory("appsi_highs").solve(m, load_solutions=False)
+    if res.solver.termination_condition == pyo.TerminationCondition.infeasible:
+        return {"status": "infeasible", "objective": None}
+    m.solutions.load_from(res)
+    return {"status": "optimal", "objective": pyo.value(m.o)}"""
+
+ASSUMES_OPTIMAL = """    pyo.SolverFactory("appsi_highs").solve(m)  # raises when infeasible
+    return {"status": "optimal", "objective": pyo.value(m.o)}"""
+
+
+def test_infeasible_instances_require_reporting_infeasibility() -> None:
+    problem = _problem("commitments")
+    assert sum(o is None for o in problem.optima) == 2
+    assert problem.optima[0] is not None
+
+    good = COMMITMENTS_TEMPLATE.format(solve=CHECKS_STATUS)
+    record = score_sample(problem, Completion(good, "stop"), SANDBOX)
+    assert record["outcome"] == "robust"
+
+    # Same formulation, but it reads a solution the solver never found: right on every
+    # feasible instance, and still not robust.
+    naive = COMMITMENTS_TEMPLATE.format(solve=ASSUMES_OPTIMAL)
+    record = score_sample(problem, Completion(naive, "stop"), SANDBOX)
+    assert record["outcome"] == "coincidental"
+    for result, optimum, ok in zip(
+        record["instance_results"], problem.optima, record["instance_correct"], strict=True
+    ):
+        assert ok == (optimum is not None)
+        if optimum is None:
+            assert "error" in result
+
+
+def test_unbounded_is_not_accepted_for_a_known_infeasible_instance() -> None:
+    assert not instance_correct({"i": 1, "status": "unbounded", "objective": None}, None, 1e-4)
+    assert instance_correct({"i": 1, "status": "infeasible", "objective": None}, None, 1e-4)
