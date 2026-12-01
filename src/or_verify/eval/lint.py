@@ -15,9 +15,19 @@ store. The check therefore reads the program's source code instead. It never run
 ``scripts/repair_loop_constraints.py`` finds and rewrites the same pattern to measure
 what it costs on multi-instance runs. This module only detects it, with tests, so that
 any run (benchmark or multi-instance) can be counted (``scripts/replaced_components.py``).
+
+``declares_integers`` is a plain textual check, used to see whether a model treats
+quantities such as "how many pills" as integers.
 """
 
 import ast
+import re
+
+# Integer declarations across the libraries the sandbox offers.
+INTEGER = re.compile(
+    r"Integers|Binary|LpInteger|cat\s*=\s*['\"](Integer|Binary)|GRB\.INTEGER|GRB\.BINARY"
+    r"|IntVar|NewIntVar|is_integer\s*=\s*True|integrality",
+)
 
 # Pyomo component classes whose re-assignment in a loop drops the earlier instances.
 COMPONENTS = frozenset(
@@ -75,3 +85,8 @@ def replaced_components(code: str) -> list[str]:
                 if isinstance(target, ast.Attribute):
                     names[(target.lineno, target.col_offset)] = target.attr
     return [names[pos] for pos in sorted(names)]
+
+
+def declares_integers(code: str) -> bool:
+    """Whether the program declares any integer or binary variable (textual check)."""
+    return bool(INTEGER.search(code))

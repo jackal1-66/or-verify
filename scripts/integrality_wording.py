@@ -8,19 +8,14 @@ Usage: python scripts/integrality_wording.py <multi-instance run dir>...
 """
 
 import json
-import re
 import sys
 from collections import Counter
 from pathlib import Path
 
 from or_verify.eval.extract import extract_code
+from or_verify.eval.lint import declares_integers
 from or_verify.eval.stats import paired_difference
 
-# Integer declarations across the libraries the sandbox offers.
-INTEGER = re.compile(
-    r"Integers|Binary|LpInteger|cat\s*=\s*['\"](Integer|Binary)|GRB\.INTEGER|GRB\.BINARY"
-    r"|IntVar|NewIntVar|is_integer\s*=\s*True|integrality",
-)
 RAN = ("robust", "coincidental", "wrong")
 
 
@@ -33,7 +28,7 @@ def main() -> None:
         for family in ("pills", "pills_implicit"):
             group = [r for r in records if r["family"] == family]
             ran = [r for r in group if r["outcome"] in RAN]
-            ints = sum(bool(INTEGER.search(extract_code(r["completion"]) or "")) for r in ran)
+            ints = sum(declares_integers(extract_code(r["completion"]) or "") for r in ran)
             outcomes = Counter(r["outcome"] for r in group)
             print(
                 f"| {run.name} | {family} | {len(ran)} | {ints} | {outcomes['robust']}"

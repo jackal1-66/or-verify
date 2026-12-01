@@ -298,12 +298,15 @@ def main() -> None:
     p.add_argument("--learning-rate", type=float, default=1e-4)
     p.add_argument("--lora-rank", type=int, default=16)
     p.add_argument("--max-per-problem", type=int, default=4)
+    p.add_argument(
+        "--seed", type=int, default=0, help="sample selection, subsampling, LoRA init, order"
+    )
     args = p.parse_args()
 
     config = SFTConfig(
         base_model=args.base_model, revision=args.revision, epochs=args.epochs,
         learning_rate=args.learning_rate, lora_rank=args.lora_rank, lora_alpha=2 * args.lora_rank,
-        max_per_problem=args.max_per_problem,
+        max_per_problem=args.max_per_problem, seed=args.seed,
     )  # fmt: skip
     if args.multi_run is not None:
         records, examples = _multi_run_examples(args, config)

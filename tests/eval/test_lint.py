@@ -2,7 +2,7 @@ import textwrap
 
 import pyomo.environ as pyo
 
-from or_verify.eval.lint import replaced_components
+from or_verify.eval.lint import declares_integers, replaced_components
 
 
 def lint(code: str) -> list[str]:
@@ -65,3 +65,10 @@ def test_the_pattern_really_drops_constraints() -> None:
     constraints = list(m.component_data_objects(pyo.Constraint))
     assert len(constraints) == 1
     assert pyo.value(constraints[0].lower) == 3
+
+
+def test_declares_integers() -> None:
+    assert declares_integers("m.x = Var(domain=NonNegativeIntegers)")
+    assert declares_integers('x = LpVariable("x", cat="Integer")')
+    assert declares_integers("x = model.NewIntVar(0, 10, 'x')")
+    assert not declares_integers("m.x = Var(domain=NonNegativeReals)")
