@@ -76,6 +76,76 @@ Produced by `scripts/multi_instance_compare.sh`, `scripts/compare_multi_instance
 (paired differences, per family), `scripts/integrality_wording.py` and
 `scripts/repair_loop_constraints.py`.
 
+## Follow-up: infeasible instances, a prompt change, and a multi-instance training signal
+
+The plans and decision rules were committed before any of these runs (messages of
+commits `b93f576` and `a834047`).
+
+**Infeasible instances.** A seventh family, `commitments` (product mix with minimum
+delivery contracts), makes half of its perturbed instances infeasible: the contracts
+exceed capacity, and the only correct answer is `"status": "infeasible"`. 60 problems ×
+4 samples, multi-instance prompt without and with one sentence of advice ("check the
+solver's termination status before reading any value"):
+
+| model | advice | base-instance pass@1 | correct `infeasible` answers | exceptions inside `solve` |
+|---|---|---|---|---|
+| base | no | 0.058 | 0 | 28/28 |
+| base | yes | 0.100 | 0 | 41/48 |
+| self-trained | no | 0.046 | 0 | 18/22 |
+| self-trained | yes | 0.021 | 0 | 9/10 |
+
+The last two columns count the infeasible instances of samples whose base instance was
+right (`scripts/infeasibility_handling.py`). The advice is not missing knowledge: 234 of
+240 base programs and all self-trained ones test `termination_condition` even without
+it. The test never runs, because `SolverFactory("appsi_highs").solve(m)` loads the
+solution by default and raises when there is none. Correct handling needs
+`solve(m, load_solutions=False)` before the check. Base-instance accuracy is low because
+92–99% of these programs have the loop pitfall above.
+
+**Prompt v3** adds the same sentence to the benchmark prompt (`--prompt v3`; v2 remains the
+default). Pre-registered rule: tested on MAMO-EasyLP dev, then run once on NL4OPT unless
+significantly worse on dev. n = 8, paired over problems:
+
+| run | v2 pass@1 | v3 pass@1 | v3 − v2 |
+|---|---|---|---|
+| MAMO-EasyLP dev, base | 0.380 | 0.420 | +0.040 [0.002, 0.079] |
+| NL4OPT, base | 0.312 | 0.348 | +0.036 [0.014, 0.059] |
+|   … 17 infeasible references | 1/136 | 2/136 | +0.007 [0.000, 0.022] |
+|   … 228 feasible references | 610/1824 | 680/1824 | +0.038 [0.015, 0.062] |
+| NL4OPT, self-trained | 0.631 | 0.611 | −0.020 [−0.032, −0.009] |
+
+The sentence helps the base model, but not where it was aimed: the gain is on feasible
+problems. With v3 the base model reports far fewer wrong statuses on problems that have
+an optimum (100 → 6 `infeasible`/`unbounded` samples). This is consistent with its v2
+programs defaulting to `"infeasible"` when anything is off. That is a reading of the outcome
+counts, not a tested cause. The self-trained model was trained under v2 and loses
+2 points with the new prompt, with more syntax errors (15 → 39) and `NameError`s
+(3 → 40). pass@8 does not change significantly for either model. A prompt that names
+`load_solutions=False` would be a new hypothesis, chosen after seeing these failures, and
+is not tested here.
+
+**Multi-instance verification as the training signal.** One LoRA fine-tune of the base
+model per selection rule, on samples from a pool of the seven families (seed 1000, 700
+problems × 8 samples). Evaluated on a fresh draw (seed 2000, 210 problems × 4 samples):
+
+| training examples | count | base-instance pass@1 | robust pass@1 |
+|---|---|---|---|
+| none (base model) | | 0.233 | 0.150 |
+| base instance right (robust + coincidental) | 944 | 0.480 | 0.257 |
+| same rule, subsampled to 647 | 647 | 0.477 | 0.249 |
+| right on every instance (robust) | 647 | 0.413 | 0.280 |
+
+All three beat the base model on both metrics (paired CIs above 0). At equal size,
+training only on robust samples gives +0.031 [0.007, 0.057] robust pass@1 and
+−0.064 [−0.101, −0.031] base-instance pass@1. The robust gain is mostly implicit
+integrality: on `pills_implicit`, robust pass@1 is 0.258 vs 0.033, because coincidental
+passes there are exactly the continuous-variable programs, and training on them teaches
+continuous variables. The base-instance loss is mostly `commitments` (0.217 vs 0.742),
+where no sample is robust (none handles infeasibility), so the robust rule has no
+examples of the family at all. Training and evaluation use the same families (different
+draws), so this measures learning a distribution, not transfer. These models were
+not run on the held-out benchmarks.
+
 ## Error taxonomy
 
 Every sample gets exactly one outcome, checked in this order (`eval/scoring.py`):
@@ -115,7 +185,15 @@ infeasible reference, and both models get 1 of their 136 samples right. In 73 (b
 and 96 (self-trained) of those samples the solver found no feasible solution, as the
 reference says, and the program crashed loading one instead of printing
 `"status": "infeasible"`. Handling that case alone would add up to +0.037 (base) and
-+0.049 (self-trained) NL4OPT pass@1.
++0.049 (self-trained) NL4OPT pass@1. Advice in the prompt does not recover it (previous
+section).
+
+The loop pitfall of the follow-up section does not crash and so does not appear here.
+`eval/lint.py` finds it in the source (`scripts/replaced_components.py`): 34% of base
+samples on MAMO-Complex and 51% on OptMATH, none on NL4OPT, whose problems are scalar. Those
+samples rarely pass (0 of 567 on MAMO-Complex), but most of them crash for other
+reasons first. On the problems that have samples of both kinds, those without the
+pattern pass only 3.7% of the time, so the pattern mostly marks hard, indexed problems.
 
 ## Three failures, examined by hand
 
@@ -178,7 +256,8 @@ Re-solving each program on perturbed copies of the data would.
 - **Objective-only verification.** A program is "correct" if one number matches, which
   admits right-for-the-wrong-reason programs (example 3) and inherits reference errors
   (example 1).
-- **One prompt.** Prompt v2 was chosen on the training pool's dev data. It names Pyomo
+- **One prompt.** Prompt v2 was chosen on the training pool's dev data (v3, a later
+  one-sentence variant, is reported separately above). It names Pyomo
   first and the model uses Pyomo in 90–99% of samples, so other prompts or libraries could
   give different error profiles. Five IndustryOR problems were looked at in a smoke test
   before the prompt was fixed; all later iteration used the training pool only.
@@ -197,9 +276,9 @@ Re-solving each program on perturbed copies of the data would.
 2. **GRPO with a staged reward** (runs → solver proves a status → objective matches → also
    matches on perturbed instances) on that pool, compared with self-training at equal
    GPU-hours.
-3. **Multi-instance verification as the reward** (the evaluator now exists:
-   `eval/multi_instance.py`): credit a formulation only if it is right on every perturbed
-   instance, so coincidental passes earn nothing.
+3. **Multi-instance verification as the reward**: tested here only as a filter for
+   supervised fine-tuning, in-distribution, with one seed (follow-up section). Next:
+   as an RL reward, and evaluated on held-out benchmarks.
 4. **Teach what the model never produces**: strict inequalities, `abs` linearisation,
    fixed-charge links. This needs signal from outside the model's own successes, e.g.
    distillation from a larger model on the training pool, or expert hint libraries.
@@ -211,7 +290,7 @@ Re-solving each program on perturbed copies of the data would.
 | Path | Content |
 |---|---|
 | `src/or_verify/problems/` | Stage 0: eleven classic OR models (LP, MILP, CP-SAT, routing), each with its formulation in the docstring and a solver-independent `check()` |
-| `src/or_verify/eval/` | Stage 1: datasets, prompt, Docker sandbox, scoring, runtime-error causes, pass@k statistics, runner, report; `multi_instance.py` for perturbed-instance checks |
+| `src/or_verify/eval/` | Stage 1: datasets, prompts, Docker sandbox, scoring, runtime-error causes, a static check for silent Pyomo mistakes, pass@k statistics, runner, report; `multi_instance.py` for perturbed-instance checks |
 | `src/or_verify/families.py` | Generated word-problem families with trusted optima and perturbations |
 | `src/or_verify/train/` | Stage 2: selection of verified samples, LoRA fine-tuning in fp16 |
 | `sandbox/` | Image in which model-written programs run |
@@ -288,6 +367,28 @@ scripts/multi_instance_compare.sh checkpoints/selftrain/iter2/merged runs/multi-
 python scripts/compare_multi_instance.py runs/multi-v2/base runs/multi-v2/selftrain-iter2 base self-trained
 python scripts/integrality_wording.py runs/multi-v2/base runs/multi-v2/selftrain-iter2
 python scripts/repair_loop_constraints.py runs/multi-v2/base
+
+# follow-up: infeasible instances and prompt v3 (each with the matching model served)
+python -m or_verify.eval.multi_instance --families commitments --per-family 60 --perturbations 4 \
+    --n 4 --seed 0 --prompt v1 --model <model> --model-revision <rev> --out runs/infeasible/base-v1
+#   ... the same with --prompt v2, and for the self-trained model
+python scripts/infeasibility_handling.py runs/infeasible/*/
+python -m or_verify.eval.run --benchmark mamo_easy --split dev --n 8 --prompt v3 \
+    --model <model> --model-revision <rev> --out runs/prompt-v3/dev-base
+python -m or_verify.eval.run --benchmark nl4opt --n 8 --prompt v3 \
+    --model <model> --model-revision <rev> --out runs/prompt-v3/nl4opt-base
+python scripts/compare_runs.py runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/prompt-v3/nl4opt-base
+python scripts/replaced_components.py runs/baseline/qwen3-4b-instruct-2507/*/
+
+# follow-up: multi-instance training signal (base model served for the pool)
+python -m or_verify.eval.multi_instance --seed 1000 --per-family 100 --perturbations 4 --n 8 \
+    --model <model> --model-revision <rev> --out runs/multi-reward/pool-base
+python -m or_verify.train.sft --multi-run runs/multi-reward/pool-base --accept robust \
+    --base-model Qwen/Qwen3-4B-Instruct-2507 --revision <rev> --out checkpoints/multi-reward/B-robust
+#   ... --accept robust coincidental, with and without --max-examples 647
+python -m or_verify.eval.multi_instance --seed 2000 --per-family 30 --perturbations 4 --n 4 \
+    --model <checkpoint>/merged --model-revision local:<hash> --out runs/multi-reward/eval-B-robust
+python scripts/compare_multi_instance.py runs/multi-reward/eval-base runs/multi-reward/eval-B-robust
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)
