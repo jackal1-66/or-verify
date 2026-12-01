@@ -143,8 +143,26 @@ passes there are exactly the continuous-variable programs, and training on them 
 continuous variables. The base-instance loss is mostly `commitments` (0.217 vs 0.742),
 where no sample is robust (none handles infeasibility), so the robust rule has no
 examples of the family at all. Training and evaluation use the same families (different
-draws), so this measures learning a distribution, not transfer. These models were
-not run on the held-out benchmarks.
+draws), so this measures learning a distribution, not transfer.
+
+Two checks, planned in commit `b6be111` before running:
+
+- **A second training seed** (selection, subsample, initialisation and order all
+  change) replicates the robust advantage of robust-only selection: +0.064
+  [0.037, 0.093] (seed 0: +0.031). It again comes from `pills_implicit` (+0.275) and
+  `production`. The base-instance cost shrinks to −0.020 [−0.050, 0.008], with
+  `commitments` still −0.333.
+- **Transfer to held-out benchmarks fails for the selection rule.** The prediction
+  was that robust-only selection would beat the matched alternative on NL4OPT,
+  because NL4OPT also leaves integrality implicit. It does not: −0.004 [−0.021, 0.014]
+  (IndustryOR +0.009 [−0.016, 0.034]). Its programs do declare integers somewhat more
+  often (39% vs 33% of NL4OPT programs that ran; `scripts/integer_declarations.py`), but
+  that does not change the score. All three fine-tunes improve on the base model
+  by the same amount (NL4OPT +0.106 to +0.120; IndustryOR +0.024 to +0.044, significant
+  only for the largest set). That points to the shared part, which is formatting and
+  API habits learned from any verified sample, rather than the filter. Self-training on
+  MAMO-EasyLP, whose problems are closer to NL4OPT, still does much better there
+  (0.631 vs 0.428).
 
 ## Error taxonomy
 
@@ -276,9 +294,10 @@ Re-solving each program on perturbed copies of the data would.
 2. **GRPO with a staged reward** (runs → solver proves a status → objective matches → also
    matches on perturbed instances) on that pool, compared with self-training at equal
    GPU-hours.
-3. **Multi-instance verification as the reward**: tested here only as a filter for
-   supervised fine-tuning, in-distribution, with one seed (follow-up section). Next:
-   as an RL reward, and evaluated on held-out benchmarks.
+3. **Multi-instance verification as the reward**: as a filter for supervised
+   fine-tuning it helps in-distribution (two seeds) but not on held-out benchmarks
+   (follow-up section). Next: as an RL reward, and on generated families closer to
+   the benchmarks.
 4. **Teach what the model never produces**: strict inequalities, `abs` linearisation,
    fixed-charge links. This needs signal from outside the model's own successes, e.g.
    distillation from a larger model on the training pool, or expert hint libraries.
@@ -389,6 +408,9 @@ python -m or_verify.train.sft --multi-run runs/multi-reward/pool-base --accept r
 python -m or_verify.eval.multi_instance --seed 2000 --per-family 30 --perturbations 4 --n 4 \
     --model <checkpoint>/merged --model-revision local:<hash> --out runs/multi-reward/eval-B-robust
 python scripts/compare_multi_instance.py runs/multi-reward/eval-base runs/multi-reward/eval-B-robust
+#   held-out: or_verify.eval.run --benchmark nl4opt (and industryor) for each checkpoint; seed 1:
+#   the same sft commands with --seed 1
+python scripts/integer_declarations.py runs/multi-reward/heldout-*/nl4opt
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)
