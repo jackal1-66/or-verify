@@ -102,6 +102,21 @@ solution by default and raises when there is none. Correct handling needs
 `solve(m, load_solutions=False)` before the check. Base-instance accuracy is low because
 92–99% of these programs have the loop pitfall above.
 
+Repairing both habits mechanically shows how close the models are
+(`scripts/repair_infeasibility.py`). The solve-call repair passes `load_solutions=False`
+and loads a solution only if one exists; nothing else in the program changes. Robust
+samples out of 240, prompt without advice:
+
+| repair | base | self-trained |
+|---|---|---|
+| none | 0 | 0 |
+| solve call | 9 | 4 |
+| loop constraints | 0 | 0 |
+| both | 107 | 136 |
+
+Neither repair alone is enough, and together they make 45–57% of all samples robust:
+the models' formulations and status checks are mostly right, and two API habits hide it.
+
 **Prompt v3** adds the same sentence to the benchmark prompt (`--prompt v3`; v2 remains the
 default). Pre-registered rule: tested on MAMO-EasyLP dev, then run once on NL4OPT unless
 significantly worse on dev. n = 8, paired over problems:
@@ -157,7 +172,14 @@ Two checks, planned in commit `b6be111` before running:
   because NL4OPT also leaves integrality implicit. It does not: −0.004 [−0.021, 0.014]
   (IndustryOR +0.009 [−0.016, 0.034]). Its programs do declare integers somewhat more
   often (39% vs 33% of NL4OPT programs that ran; `scripts/integer_declarations.py`), but
-  that does not change the score. All three fine-tunes improve on the base model
+  that does not change the score overall. NL4OPT does reward integrality: relaxing the
+  integer domains of correct programs changes the answer on 67 of the 116 problems where
+  a correct integer program exists (`scripts/integrality_relaxation.py`, classified from
+  the base, self-trained and third fine-tuned runs, not from the two compared ones). An
+  exploratory split, chosen after the result, finds robust-only selection ahead on those
+  67 (+0.041 [−0.002, 0.088]) and behind on the 49 where integrality does not matter
+  (−0.054 [−0.102, −0.008]). The habit may transfer, and be cancelled by a loss elsewhere
+  that is not explained. All three fine-tunes improve on the base model
   by the same amount (NL4OPT +0.106 to +0.120; IndustryOR +0.024 to +0.044, significant
   only for the largest set). That points to the shared part, which is formatting and
   API habits learned from any verified sample, rather than the filter. Self-training on
@@ -202,16 +224,22 @@ row is mostly a protocol failure, not a modelling one: 17 NL4OPT problems (7%) h
 infeasible reference, and both models get 1 of their 136 samples right. In 73 (base)
 and 96 (self-trained) of those samples the solver found no feasible solution, as the
 reference says, and the program crashed loading one instead of printing
-`"status": "infeasible"`. Handling that case alone would add up to +0.037 (base) and
-+0.049 (self-trained) NL4OPT pass@1. Advice in the prompt does not recover it (previous
-section).
+`"status": "infeasible"`. Advice in the prompt does not recover it (previous section).
+The mechanical solve-call repair does. It turns correct answers on the infeasible
+problems from 1 to 65 (base) and from 1 to 90 (self-trained) of 136, leaves the number
+of correct answers on every feasible problem unchanged, and adds +0.033 [0.015, 0.053] and
++0.045 [0.022, 0.072] NL4OPT pass@1.
 
 The loop pitfall of the follow-up section does not crash and so does not appear here.
-`eval/lint.py` finds it in the source (`scripts/replaced_components.py`): 34% of base
-samples on MAMO-Complex and 51% on OptMATH, none on NL4OPT, whose problems are scalar. Those
-samples rarely pass (0 of 567 on MAMO-Complex), but most of them crash for other
-reasons first. On the problems that have samples of both kinds, those without the
-pattern pass only 3.7% of the time, so the pattern mostly marks hard, indexed problems.
+`eval/lint.py` finds it in the source, in loops and as a repeated assignment
+(`scripts/replaced_components.py`). It matches Pyomo's own warning ("Implicitly replacing
+the Component attribute", kept in the stored stdout) on benchmark programs that ran to
+the end: 597 programs have both, none has the warning alone, and 10 are flagged without
+it (code that never ran). The pattern is in 34% of base samples on MAMO-Complex and 53%
+on OptMATH, and almost none on NL4OPT, whose problems are scalar. Those samples rarely pass
+(1 of 572 on MAMO-Complex), but most of them crash for other reasons first. On the
+problems that have samples of both kinds, those without the pattern pass only 3.7% of the
+time, so the pattern mostly marks hard, indexed problems.
 
 ## Three failures, examined by hand
 
@@ -398,6 +426,8 @@ python -m or_verify.eval.run --benchmark nl4opt --n 8 --prompt v3 \
     --model <model> --model-revision <rev> --out runs/prompt-v3/nl4opt-base
 python scripts/compare_runs.py runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/prompt-v3/nl4opt-base
 python scripts/replaced_components.py runs/baseline/qwen3-4b-instruct-2507/*/
+python scripts/repair_infeasibility.py runs/infeasible/base-v1 runs/infeasible/selftrain-v1 \
+    runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/heldout/selftrain-iter2/nl4opt
 
 # follow-up: multi-instance training signal (base model served for the pool)
 python -m or_verify.eval.multi_instance --seed 1000 --per-family 100 --perturbations 4 --n 8 \
@@ -411,6 +441,9 @@ python scripts/compare_multi_instance.py runs/multi-reward/eval-base runs/multi-
 #   held-out: or_verify.eval.run --benchmark nl4opt (and industryor) for each checkpoint; seed 1:
 #   the same sft commands with --seed 1
 python scripts/integer_declarations.py runs/multi-reward/heldout-*/nl4opt
+python scripts/integrality_relaxation.py runs/baseline/qwen3-4b-instruct-2507/nl4opt \
+    runs/heldout/selftrain-iter2/nl4opt runs/multi-reward/heldout-A-base-correct/nl4opt \
+    --compare runs/multi-reward/heldout-A-matched/nl4opt runs/multi-reward/heldout-B-robust/nl4opt
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)
