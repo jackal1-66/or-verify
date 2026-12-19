@@ -9,12 +9,26 @@ here=$(dirname "$0")
 base=Qwen/Qwen3-4B-Instruct-2507
 revision=cdbee75f17c01a7cc42f958dc650907174af0554
 
-serve() {  # stop any server, start one for $1 ($2 = revision or "local"), wait until ready
-    pkill -f "bin/vllm serve" || true
-    while pgrep -f "bin/vllm serve" >/dev/null; do sleep 2; done
+server=""
+stop_own() {  # stop only the server this script started, never anyone else's
+    if [[ -n $server ]] && kill -0 "$server" 2>/dev/null; then
+        kill "$server"
+        while kill -0 "$server" 2>/dev/null; do sleep 2; done
+    fi
+    server=""
+}
+trap stop_own EXIT
+
+serve() {  # start a server for $1 ($2 = revision or "local") and wait until it serves $1
+    stop_own
+    if pgrep -f "bin/vllm serve" >/dev/null; then
+        echo "another vLLM server is running; stop it first" >&2
+        exit 1
+    fi
     "$here/serve_vllm.sh" "$1" "$2" >"$out/vllm-$(basename "$1").log" 2>&1 &
-    until curl -sf localhost:8000/v1/models >/dev/null; do
-        pgrep -f "bin/vllm serve" >/dev/null || { echo "vLLM failed to start" >&2; exit 1; }
+    server=$!
+    until curl -sf localhost:8000/v1/models 2>/dev/null | grep -qF "\"$1\""; do
+        kill -0 "$server" 2>/dev/null || { echo "vLLM failed to start" >&2; exit 1; }
         sleep 5
     done
 }
@@ -26,4 +40,3 @@ serve "$trained" local
 python -m or_verify.eval.multi_instance --model "$trained" \
     --model-revision "local:$(sha256sum "$trained/../adapter/adapter_model.safetensors" | cut -c1-16)" \
     --out "$out/selftrain-iter2"
-pkill -f "bin/vllm serve" || true
