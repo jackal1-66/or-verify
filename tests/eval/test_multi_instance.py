@@ -182,3 +182,10 @@ def test_infeasible_instances_require_reporting_infeasibility() -> None:
 def test_unbounded_is_not_accepted_for_a_known_infeasible_instance() -> None:
     assert not instance_correct({"i": 1, "status": "unbounded", "objective": None}, None, 1e-4)
     assert instance_correct({"i": 1, "status": "infeasible", "objective": None}, None, 1e-4)
+
+
+def test_program_output_is_kept_without_result_lines() -> None:
+    chatty = PRODUCTION_LP.replace("def solve(data):", 'print("hello")\ndef solve(data):')
+    record = score_sample(_problem("production"), Completion(chatty, "stop"), SANDBOX)
+    assert record["outcome"] == "robust"
+    assert record["stdout_tail"] == "hello\n"

@@ -36,7 +36,7 @@ from typing import Any
 from or_verify.eval.backend import Backend, Completion, OpenAICompatible, SamplingConfig
 from or_verify.eval.extract import extract_code
 from or_verify.eval.prompts import INFEASIBILITY
-from or_verify.eval.run import environment
+from or_verify.eval.run import TAIL_CHARS, environment
 from or_verify.eval.sandbox import DockerSandbox, Limits, ProcessSandbox, Sandbox
 from or_verify.eval.scoring import PRIMARY_TOLERANCE, objective_matches
 from or_verify.eval.stats import bootstrap_mean
@@ -133,6 +133,17 @@ for _orv_i, _orv_data in enumerate(_orv_json.loads({payload!r})):
 """
 
 
+def program_output(stdout: str) -> str:
+    """The program's own stdout, without the driver's result lines.
+
+    Kept per sample because some mistakes show only there, e.g. Pyomo's warning that a
+    component was replaced (``eval/lint.py``).
+    """
+    return "".join(
+        line for line in stdout.splitlines(keepends=True) if not line.startswith(INSTANCE_PREFIX)
+    )
+
+
 def parse_instances(stdout: str, n: int) -> list[dict[str, Any] | None]:
     results: list[dict[str, Any] | None] = [None] * n
     for line in stdout.splitlines():
@@ -170,6 +181,7 @@ def score_sample(
         "instance_results": [],
         "instance_correct": [],
         "solver_modules": [],
+        "stdout_tail": "",
         "stderr_tail": "",
     }
     code = extract_code(completion.text)
@@ -188,7 +200,8 @@ def score_sample(
         instance_results=results,
         instance_correct=correct,
         solver_modules=list(execution.solver_modules),
-        stderr_tail=execution.stderr[-2000:],
+        stdout_tail=program_output(execution.stdout)[-TAIL_CHARS:],
+        stderr_tail=execution.stderr[-TAIL_CHARS:],
     )
     if execution.timed_out:
         record["outcome"] = "timeout"

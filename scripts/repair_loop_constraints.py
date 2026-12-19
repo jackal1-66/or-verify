@@ -13,6 +13,11 @@ name per constraint via ``add_component``; the list created only once), changes 
 else, and re-scores the program on all
 instances in the sandbox.
 
+Detection of component replacement in general lives in ``or_verify.eval.lint``; this
+script rewrites only the two loop forms it can fix mechanically, and also prints how many
+programs the detector flags that it leaves unrepaired (other components, or straight-line
+reassignment).
+
 Usage: python scripts/repair_loop_constraints.py <multi-instance run dir>
 """
 
@@ -25,18 +30,12 @@ from pathlib import Path
 
 from or_verify.eval.backend import Completion
 from or_verify.eval.extract import extract_code
+from or_verify.eval.lint import component_kind, replaced_components
 from or_verify.eval.multi_instance import MultiProblem, score_sample
 from or_verify.eval.sandbox import DockerSandbox, Limits
 
 COUNTER = "_orv_counter"
 OUTCOMES = ("robust", "coincidental", "wrong", "crash", "timeout")
-
-
-def _call_name(node: ast.expr) -> str:
-    if not isinstance(node, ast.Call):
-        return ""
-    f = node.func
-    return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
 
 
 class _Repair(ast.NodeTransformer):
@@ -57,7 +56,7 @@ class _Repair(ast.NodeTransformer):
         target = node.targets[0]
         if not (self.in_loop and len(node.targets) == 1 and isinstance(target, ast.Attribute)):
             return node
-        kind = _call_name(node.value)
+        kind = component_kind(node.value)
         if kind == "ConstraintList":
             # Re-created every iteration, emptying it: create it once instead.
             self.changed += 1
@@ -118,7 +117,9 @@ def main() -> None:
     with (run / "repair.jsonl").open("w") as f:
         f.writelines(json.dumps(x) + "\n" for x in repaired)
 
+    flagged = sum(bool(replaced_components(extract_code(r["completion"]) or "")) for r in records)
     print(f"programs with the pattern: {len(repaired)} of {len(records)}")
+    print(f"flagged by eval.lint: {flagged}; not repaired here: {flagged - len(repaired)}")
     groups = {
         "all families": repaired,
         "pills_implicit": [x for x in repaired if x["family"] == "pills_implicit"],

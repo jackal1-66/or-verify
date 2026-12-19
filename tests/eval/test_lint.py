@@ -72,3 +72,27 @@ def test_declares_integers() -> None:
     assert declares_integers('x = LpVariable("x", cat="Integer")')
     assert declares_integers("x = model.NewIntVar(0, 10, 'x')")
     assert not declares_integers("m.x = Var(domain=NonNegativeReals)")
+
+
+def test_straight_line_reassignment() -> None:
+    code = """
+        m.makespan = Constraint(expr=m.t >= m.a + 5)
+        m.makespan = Constraint(expr=m.t >= m.b + 9)
+        m.idx = pyo.RangeSet(6)
+        m.idx = pyo.Var(m.idx)
+        """
+    assert lint(code) == ["makespan", "idx"]
+
+
+def test_alternative_branches_and_distinct_objects_are_fine() -> None:
+    code = """
+        if linear:
+            m.obj = Objective(expr=m.x)
+        else:
+            m.obj = Objective(expr=m.x * m.x)
+        m.c = Constraint(expr=m.x <= 1)
+        n.c = Constraint(expr=n.x <= 1)
+        m = ConcreteModel()
+        m.c = Constraint(expr=m.x <= 2)
+        """
+    assert lint(code) == []
