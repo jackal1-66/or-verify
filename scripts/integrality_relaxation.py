@@ -13,6 +13,9 @@ treating "how many" as continuous, and a benchmark scored on the objective canno
 declaring integers there. Problems where no correct program declared integers are not
 classified.
 
+``--save`` writes the classification to a JSON file and ``--groups`` reads it back in
+place of runs, so a split can be fixed before new runs exist.
+
 With ``--compare A B`` (two runs of the benchmark), also prints the paired pass@1
 difference B - A on the problems that need integrality and on the rest. That split was
 chosen after seeing the overall result, so it is exploratory. Classify the problems from
@@ -59,15 +62,11 @@ def correct_counts(recs: list[dict[str, Any]], ids: list[str]) -> list[int]:
     return [sum(r["outcome"] == "correct" for r in recs if r["problem_id"] == i) for i in ids]
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("runs", type=Path, nargs="+")
-    p.add_argument("--compare", type=Path, nargs=2, metavar=("A", "B"))
-    args = p.parse_args()
-
+def classify(runs: list[Path]) -> tuple[set[str], set[str]]:
+    """(problems classified, problems that need integrality), printing the re-run counts."""
     candidates = [
         r
-        for run in args.runs
+        for run in runs
         for r in records(run)
         if r["outcome"] == "correct"
         and "pyomo" in r["solver_modules"]
@@ -93,8 +92,26 @@ def main() -> None:
     for kind in kinds:
         print(f"  {kind}: {sum(k == kind for _, k in results)}")
     classified = {pid for pid, k in results if k in kinds[:2]}
-    needs = {pid for pid, k in results if k == "answer changes"}
+    return classified, {pid for pid, k in results if k == "answer changes"}
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("runs", type=Path, nargs="*", help="runs to classify problems from")
+    p.add_argument("--compare", type=Path, nargs=2, metavar=("A", "B"))
+    p.add_argument("--save", type=Path, help="write the classification to this JSON file")
+    p.add_argument("--groups", type=Path, help="read a saved classification instead of runs")
+    args = p.parse_args()
+
+    if args.groups:
+        saved = json.loads(args.groups.read_text())
+        classified, needs = set(saved["classified"]), set(saved["need_integrality"])
+    else:
+        classified, needs = classify(args.runs)
     print(f"problems classified: {len(classified)}; need integrality: {len(needs)}")
+    if args.save:
+        saved = {"classified": sorted(classified), "need_integrality": sorted(needs)}
+        args.save.write_text(json.dumps(saved, indent=1) + "\n")
 
     if args.compare:
         rec_a, rec_b = records(args.compare[0]), records(args.compare[1])
