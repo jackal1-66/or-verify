@@ -179,12 +179,51 @@ Two checks, planned in commit `b6be111` before running:
   exploratory split, chosen after the result, finds robust-only selection ahead on those
   67 (+0.041 [−0.002, 0.088]) and behind on the 49 where integrality does not matter
   (−0.054 [−0.102, −0.008]). The habit may transfer, and be cancelled by a loss elsewhere
-  that is not explained. All three fine-tunes improve on the base model
+  that is not explained (a rerun planned in advance, below, does not confirm it). All
+  three fine-tunes improve on the base model
   by the same amount (NL4OPT +0.106 to +0.120; IndustryOR +0.024 to +0.044, significant
   only for the largest set). That points to the shared part, which is formatting and
   API habits learned from any verified sample, rather than the filter. Self-training on
   MAMO-EasyLP, whose problems are closer to NL4OPT, still does much better there
   (0.631 vs 0.428).
+
+Two more experiments, planned in commit `6e7a85c` before running:
+
+- **Training on repaired programs** (`C-repaired`). `scripts/repair_pool.py` fixes the
+  two habits behind most robust failures in the training pool, without touching
+  anything else in the program: constraints re-created inside a loop become a
+  `ConstraintList`, and `solve()` gets `load_solutions=False` with a conditional load
+  (`or_verify.eval.repair`). After repair, 2679 of the 5600 pool samples are robust
+  (828 before). `C-repaired` trains on 647 of them, the same size as `B-robust`. Each
+  model is evaluated with one run, and both primary predictions were C > B.
+  - **Generated families: confirmed.** Robust pass@1 is 0.874 vs 0.280, +0.594
+    [0.533, 0.654], positive in every family except `knapsack` (−0.017, where B is
+    already at 1.0). The secondary predictions hold as well: `commitments` goes from 0 to
+    0.958, and the loop pattern drops from 663 of 840 programs to 3. The confound named
+    in advance applies: the repaired set also covers `transportation` and
+    `commitments`, which B's set barely has, so this does not separate learning the
+    idiom from seeing the families.
+  - **NL4OPT: the opposite of the prediction.** pass@1 is 0.302 vs 0.428, −0.126
+    [−0.162, −0.090] (pass@8 equal). The secondary prediction holds: on the 17
+    problems whose reference is infeasible, C is right in 41 of 136 samples, B in
+    none. The loss comes from the idiom itself. C writes `load_solutions=False` in every
+    program, but on NL4OPT it often copies the idiom wrongly. It invents
+    `model.solutions.solver` (562 of 1960 programs) or adds an unconditional
+    `load_from` next to the conditional one (221 programs). Those programs crash; one
+    of 708 on feasible problems is right. The training examples contain neither error,
+    and in the 840 generated-family programs C writes the idiom correctly every time.
+    Exploratory, because the split depends on C's own output: on feasible problems,
+    C's programs with a correct idiom pass 49.3% of the time (B: 46.0%). The model
+    learned a block of text attached to the training prompts, not the API. Outside
+    that distribution, the half-learned block crashes programs that would otherwise
+    have run.
+- **Integrality split, second sampling seed: not confirmed.** With the groups fixed in
+  advance (`nl4opt-integrality-groups.json`) and only new NL4OPT samples for `A-matched`
+  and `B-robust`, robust-only selection is ahead by +0.032 [−0.009, 0.075] on the 67
+  problems that need integrality. The plan required the interval to exclude 0, and it
+  does not. The other groups are −0.038 [−0.082, 0.008] (49) and −0.012 [−0.027, 0.004]
+  (129). Both seeds point the same way, but neither is significant, so the "habit
+  transfers" reading stays unproven.
 
 ## Error taxonomy
 
@@ -444,6 +483,14 @@ python scripts/integer_declarations.py runs/multi-reward/heldout-*/nl4opt
 python scripts/integrality_relaxation.py runs/baseline/qwen3-4b-instruct-2507/nl4opt \
     runs/heldout/selftrain-iter2/nl4opt runs/multi-reward/heldout-A-base-correct/nl4opt \
     --compare runs/multi-reward/heldout-A-matched/nl4opt runs/multi-reward/heldout-B-robust/nl4opt
+
+# follow-up: repaired training pool and the fixed integrality split (waits for a free GPU)
+bash scripts/followup_runs.sh repaired integrality
+python scripts/compare_multi_instance.py runs/multi-reward/eval-B-robust runs/multi-reward/eval-C-repaired
+python scripts/compare_runs.py runs/multi-reward/heldout-B-robust/nl4opt \
+    runs/multi-reward/heldout-C-repaired/nl4opt
+python scripts/integrality_relaxation.py --groups runs/multi-reward/nl4opt-integrality-groups.json \
+    --compare runs/multi-reward/heldout-A-matched-seed1/nl4opt runs/multi-reward/heldout-B-robust-seed1/nl4opt
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)
