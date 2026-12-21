@@ -185,7 +185,8 @@ Two checks, planned in commit `b6be111` before running:
   only for the largest set). That points to the shared part, which is formatting and
   API habits learned from any verified sample, rather than the filter. Self-training on
   MAMO-EasyLP, whose problems are closer to NL4OPT, still does much better there
-  (0.631 vs 0.428).
+  (0.631 vs 0.428), though most of that gap is one crash (see "A crash that changes the
+  NL4OPT comparisons" below).
 
 Two more experiments, planned in commit `6e7a85c` before running:
 
@@ -224,6 +225,41 @@ Two more experiments, planned in commit `6e7a85c` before running:
   does not. The other groups are −0.038 [−0.082, 0.008] (49) and −0.012 [−0.027, 0.004]
   (129). Both seeds point the same way, but neither is significant, so the "habit
   transfers" reading stays unproven.
+
+**A crash that changes the NL4OPT comparisons (post hoc).** Found by reading the errors
+of the runs above, after they had been compared. Many NL4OPT programs declare
+`Var(within=D, domain=D)`. Pyomo treats the two keywords as one argument and raises
+"Duplicate initialization", so the program never solves anything.
+`scripts/duplicate_domain.py` counts these crashes, drops `within=`
+(`or_verify.eval.repair.repair_duplicate_domain`), re-runs the program and compares
+pass@1 paired by problem. In a few programs (20 to 38 per run) the two values differ,
+and keeping `domain=` is then a choice, not only a fix.
+
+| NL4OPT run | crashes | pass@1 | without the crash | difference (paired) |
+|---|---|---|---|---|
+| base model | 297/1960 | 0.312 | 0.393 | +0.082 [0.063, 0.103] |
+| self-trained on MAMO-EasyLP | 0/1960 | 0.631 | 0.631 | 0 |
+| A-base-correct | 475/1960 | 0.417 | 0.580 | +0.162 [0.132, 0.194] |
+| A-matched | 458/1960 | 0.432 | 0.595 | +0.163 [0.133, 0.196] |
+| B-robust | 467/1960 | 0.428 | 0.594 | +0.166 [0.136, 0.198] |
+| C-repaired | 487/1960 | 0.302 | 0.418 | +0.116 [0.093, 0.140] |
+
+None of the fine-tuning examples contain the pattern, and it is almost absent on the
+generated families (1 of 840 programs, base and `B-robust`). Still, fine-tuning on
+generated families raises it on NL4OPT from 15% to 23–25% of programs, while
+self-training on MAMO-EasyLP removes it. On IndustryOR it is rarer (49 and 51 of 792;
++0.008 and +0.029). Two readings change:
+
+- **"MAMO is closer to NL4OPT" explains less than it seemed.** Without this crash, the
+  generated-family fine-tunes reach 0.58–0.60 on NL4OPT, against 0.631. The gap of about
+  0.2 becomes about 0.04.
+- **C-repaired's NL4OPT loss is not only this crash** (C has it as often as B). Undoing
+  C's two miscopied idioms as well (a one-off check, not committed) still leaves C
+  behind B, −0.057 [−0.091, −0.023], with more correct samples on infeasible problems
+  (59 vs 0 of 136) and fewer on feasible ones.
+
+The comparisons between selection rules do not change: A-matched and B-robust stay
+equal (0.595 vs 0.594).
 
 ## Error taxonomy
 
@@ -491,6 +527,8 @@ python scripts/compare_runs.py runs/multi-reward/heldout-B-robust/nl4opt \
     runs/multi-reward/heldout-C-repaired/nl4opt
 python scripts/integrality_relaxation.py --groups runs/multi-reward/nl4opt-integrality-groups.json \
     --compare runs/multi-reward/heldout-A-matched-seed1/nl4opt runs/multi-reward/heldout-B-robust-seed1/nl4opt
+python scripts/duplicate_domain.py runs/baseline/qwen3-4b-instruct-2507/nl4opt \
+    runs/heldout/selftrain-iter2/nl4opt runs/multi-reward/heldout-*/nl4opt
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)

@@ -5,7 +5,12 @@ import pyomo.environ as pyo
 import pytest
 
 from or_verify.eval.lint import replaced_components
-from or_verify.eval.repair import repair_loop_constraints, repair_program, repair_solve_calls
+from or_verify.eval.repair import (
+    repair_duplicate_domain,
+    repair_loop_constraints,
+    repair_program,
+    repair_solve_calls,
+)
 
 LOOP = textwrap.dedent(
     """
@@ -113,3 +118,25 @@ def test_multiline_expressions_keep_their_formatting() -> None:
     assert "    m.c.add(sum(u[r][p] * m.x[p] for p in P)\n        <= cap[r])" in fixed
     assert "res = opt.solve(\n    m, load_solutions=False)" in fixed
     compile(fixed, "<repaired>", "exec")
+
+
+def test_duplicate_domain_keeps_domain_and_the_rest_of_the_call() -> None:
+    code = textwrap.dedent(
+        """
+        import pyomo.environ as pyo
+        m = pyo.ConcreteModel()
+        m.x = pyo.Var(within=pyo.NonNegativeIntegers, domain=pyo.NonNegativeIntegers)  # trips
+        m.y = pyo.Var([1, 2], bounds=(0, 5),
+                      domain=pyo.NonNegativeReals, within=pyo.NonNegativeReals)
+        m.z = pyo.Var(domain=pyo.Binary)
+        """
+    )
+    with pytest.raises(ValueError, match="Duplicate initialization"):
+        run(code)
+    fixed = repair_duplicate_domain(code)
+    assert fixed is not None
+    assert "within" not in fixed and "# trips" in fixed
+    assert "pyo.Var([1, 2], bounds=(0, 5),\n" in fixed
+    m = run(fixed)["m"]
+    assert m.x.domain is pyo.NonNegativeIntegers and m.y[1].ub == 5
+    assert repair_duplicate_domain(fixed) is None

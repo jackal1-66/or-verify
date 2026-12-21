@@ -13,6 +13,10 @@ fixes, with the idiom a person would write:
   ``r = opt.solve(m, load_solutions=False)``, followed by loading the solution only if
   the solver found one. A status check the program already has then works.
 
+``repair_duplicate_domain`` is a third, measurement-only repair, not part of
+``repair_program``: ``Var(within=D, domain=D)`` raises in Pyomo, and the repair keeps
+``domain=`` and drops ``within=``, which are synonyms.
+
 A statement is left alone when the edit would not be safe as text: it shares its lines
 with other code, or a constraint is built from ``rule=``. Repairs are not checked
 here. Re-score the result before trusting it.
@@ -226,3 +230,49 @@ def repair_program(code: str) -> str | None:
     after_loops = repair_loop_constraints(code)
     after_solve = repair_solve_calls(after_loops or code)
     return after_solve or after_loops
+
+
+def _offset(line_starts: list[int], lines: list[str], lineno: int, col: int) -> int:
+    """Character offset of an AST position (whose column counts UTF-8 bytes)."""
+    line = lines[lineno - 1]
+    return line_starts[lineno - 1] + len(line.encode()[:col].decode(errors="ignore"))
+
+
+def repair_duplicate_domain(code: str) -> str | None:
+    """Drop ``within=`` from calls that also pass ``domain=``; None if there are none.
+
+    Pyomo treats the two as one argument and refuses both ("Duplicate initialization").
+    The call keeps its other arguments, comments and line breaks.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    lines = code.splitlines(keepends=True)
+    line_starts = [0]
+    for line in lines:
+        line_starts.append(line_starts[-1] + len(line))
+
+    def pos(n: ast.expr | ast.keyword, end: bool = False) -> int:
+        if end:
+            assert n.end_lineno is not None and n.end_col_offset is not None
+            return _offset(line_starts, lines, n.end_lineno, n.end_col_offset)
+        return _offset(line_starts, lines, n.lineno, n.col_offset)
+
+    cuts: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        names = [kw.arg for kw in node.keywords]
+        if "within" not in names or "domain" not in names:
+            continue
+        parts: list[ast.expr | ast.keyword] = [*node.args, *node.keywords]
+        parts.sort(key=lambda n: (n.lineno, n.col_offset))
+        i = next(k for k, n in enumerate(parts) if isinstance(n, ast.keyword) and n.arg == "within")
+        if i + 1 < len(parts):  # cut up to the next argument
+            cuts.append((pos(parts[i]), pos(parts[i + 1])))
+        else:  # last argument: cut from the end of the previous one
+            cuts.append((pos(parts[i - 1], end=True), pos(parts[i], end=True)))
+    for start, end in sorted(cuts, reverse=True):
+        code = code[:start] + code[end:]
+    return code if cuts else None
