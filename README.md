@@ -258,9 +258,27 @@ self-training on MAMO-EasyLP removes it. On IndustryOR it is rarer (49 and 51 of
 The comparisons between selection rules do not change: A-matched and B-robust stay
 equal (0.595 vs 0.594).
 
-A test planned in advance (in the commit that adds it) of whether one sentence in the
-prompt (`--prompt v2-domain`) removes the crash is queued
-(`scripts/followup_runs.sh domain-hint`). It has no results yet.
+**Telling the model does not remove the crash; it makes it more frequent.** A test planned
+in commit `8a32cd4` added one sentence to the prompt (`--prompt v2-domain`): "In Pyomo,
+`within=` and `domain=` are the same argument of `Var`: pass only one of them." NL4OPT
+was run again for four models, with the same seed and settings as their v2 runs, and
+compared by problem with those runs. Every prediction failed:
+
+| model | crashes, v2 → v2-domain | pass@1, v2-domain − v2 (paired) |
+|---|---|---|
+| base | 297 → 439 of 1960 | −0.001 [−0.026, 0.024] |
+| B-robust (primary) | 467 → 608 | −0.012 [−0.036, 0.013] |
+| C-repaired | 487 → 539 | −0.037 [−0.062, −0.013] |
+| self-trained on MAMO (control) | 0 → 4 | +0.017 [0.004, 0.031] |
+
+The sentence names `within=`, and every model then writes it more often (base: in 1047
+programs with v2, 1342 with v2-domain), usually next to `domain=` rather than instead of
+it. The confound named in advance did not happen: the share of programs that declare
+integers rose slightly for every model (base 34% → 41%). The control was meant to stay
+flat and moved a little (+0.017), so the sentence also changes something besides this
+crash. A negative instruction that names the mistake is not a fix for a 4B model. A
+fix after generation (`repair_duplicate_domain`) or training data from NL4OPT-like
+prompts (the MAMO model has the habit at 0%) both work.
 
 ## Error taxonomy
 
@@ -534,7 +552,9 @@ python scripts/duplicate_domain.py runs/baseline/qwen3-4b-instruct-2507/nl4opt \
 # follow-up: prompt v2-domain on NL4OPT for four models (waits for a free GPU)
 bash scripts/followup_runs.sh domain-hint
 python scripts/compare_runs.py runs/multi-reward/heldout-B-robust/nl4opt runs/domain-hint/nl4opt-B-robust
+#   ... and the same for base, C-repaired and the self-trained model against their v2 runs
 python scripts/duplicate_domain.py runs/domain-hint/nl4opt-*
+python scripts/integer_declarations.py runs/baseline/qwen3-4b-instruct-2507/nl4opt runs/domain-hint/nl4opt-base
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)
