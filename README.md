@@ -253,13 +253,14 @@ self-training on MAMO-EasyLP removes it. On IndustryOR it is rarer (49 and 51 of
 - **"MAMO is closer to NL4OPT" explains less than it seemed.** Without this crash, the
   generated-family fine-tunes reach 0.58–0.60 on NL4OPT, against 0.631. The gap of about
   0.2 becomes about 0.04.
-- **C-repaired's NL4OPT loss is not only this crash** (C has it as often as B). Undoing
-  C's two miscopied idioms as well (a one-off check, not committed) still leaves C
-  behind B, −0.057 [−0.091, −0.023], with more correct samples on infeasible problems
-  (59 vs 0 of 136) and fewer on feasible ones.
+- **C-repaired's NL4OPT loss is not this crash:** C has it as often as B.
 
 The comparisons between selection rules do not change: A-matched and B-robust stay
 equal (0.595 vs 0.594).
+
+A test planned in advance (in the commit that adds it) of whether one sentence in the
+prompt (`--prompt v2-domain`) removes the crash is queued
+(`scripts/followup_runs.sh domain-hint`). It has no results yet.
 
 ## Error taxonomy
 
@@ -529,6 +530,11 @@ python scripts/integrality_relaxation.py --groups runs/multi-reward/nl4opt-integ
     --compare runs/multi-reward/heldout-A-matched-seed1/nl4opt runs/multi-reward/heldout-B-robust-seed1/nl4opt
 python scripts/duplicate_domain.py runs/baseline/qwen3-4b-instruct-2507/nl4opt \
     runs/heldout/selftrain-iter2/nl4opt runs/multi-reward/heldout-*/nl4opt
+
+# follow-up: prompt v2-domain on NL4OPT for four models (waits for a free GPU)
+bash scripts/followup_runs.sh domain-hint
+python scripts/compare_runs.py runs/multi-reward/heldout-B-robust/nl4opt runs/domain-hint/nl4opt-B-robust
+python scripts/duplicate_domain.py runs/domain-hint/nl4opt-*
 ```
 
 Each run directory holds `samples.jsonl` (every completion, program output and outcome)

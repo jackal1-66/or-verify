@@ -2,7 +2,7 @@
 # GPU runs behind the README's follow-up sections, one phase per argument:
 #
 #   scripts/followup_runs.sh infeasibility | prompt-v3 | multi-reward | transfer \
-#                            | repaired | integrality ...
+#                            | repaired | integrality | domain-hint ...
 #
 # Phases skip outputs that are already complete, so a phase can be re-run after an
 # interruption. Analyses (scripts/*.py) are listed in the README and do not need a GPU.
@@ -170,6 +170,20 @@ phase_integrality() {  # NL4OPT again with a new sampling seed, for the fixed in
         bench "$MC/$name/merged" "$(adapter_rev "$MC/$name/merged")" nl4opt \
             "$MR/heldout-$name-seed1/nl4opt" --seed 1
     done
+}
+
+phase_domain_hint() {  # NL4OPT with prompt v2-domain, same seed and settings as the v2 runs
+    local out=$RUNS/domain-hint
+    serve "$BASE" "$REV" "$out/vllm-base.log"
+    bench "$BASE" "$REV" nl4opt "$out/nl4opt-base" --seed 0 --prompt v2-domain
+    for name in B-robust C-repaired; do
+        serve "$MC/$name/merged" local "$out/vllm-$name.log"
+        bench "$MC/$name/merged" "$(adapter_rev "$MC/$name/merged")" nl4opt \
+            "$out/nl4opt-$name" --seed 0 --prompt v2-domain
+    done
+    serve "$SELFTRAINED" local "$out/vllm-selftrain.log"
+    bench "$SELFTRAINED" "$(adapter_rev "$SELFTRAINED")" nl4opt "$out/nl4opt-selftrain" \
+        --seed 0 --prompt v2-domain
 }
 
 for phase in "$@"; do

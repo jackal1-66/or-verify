@@ -19,6 +19,12 @@ def test_v3_adds_exactly_the_infeasibility_sentence() -> None:
     assert v3.endswith("Respond with a single ```python code block and nothing else.")
 
 
+def test_v2_domain_adds_exactly_the_domain_sentence() -> None:
+    v2, v2d = prompts.SYSTEMS["v2"], prompts.SYSTEMS["v2-domain"]
+    assert v2d.replace("\n\n" + prompts.DOMAIN, "", 1) == v2
+    assert prompts.INFEASIBILITY not in v2d
+
+
 def test_messages_use_the_requested_version() -> None:
     problem = Problem(id="x/0", question="Maximise x.", answer=1.0)
     assert prompts.messages(problem)[0]["content"] == prompts.SYSTEM

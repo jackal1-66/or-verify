@@ -4,7 +4,9 @@ v1 described the RESULT line in words; models then wrote it literally inside Pyt
 syntax error) or printed a Python dict instead of JSON. v2 gives the exact code. v3 adds
 one sentence, ``INFEASIBILITY``: on NL4OPT's infeasible problems, programs crashed reading
 a solution the solver had not found instead of reporting it (``scripts/runtime_errors.py``).
-v2 stays the default, so every recorded run reproduces; pass ``--prompt v3`` to use it.
+``v2-domain`` adds a different sentence to v2, ``DOMAIN`` (and not v3's): many NL4OPT
+programs crash on ``Var(within=D, domain=D)`` (``scripts/duplicate_domain.py``).
+v2 stays the default, so every recorded run reproduces; pass ``--prompt`` to use another.
 """
 
 from or_verify.eval.datasets import Problem
@@ -17,6 +19,8 @@ INFEASIBILITY = (
     "the solver reports the model infeasible or unbounded, report that status instead of "
     "reading a solution."
 )
+
+DOMAIN = "In Pyomo, `within=` and `domain=` are the same argument of `Var`: pass only one of them."
 
 SYSTEM_V2 = """\
 You are an expert in operations research and mathematical optimisation.
@@ -39,7 +43,9 @@ _RESPOND = "\n\nRespond with a single ```python code block and nothing else."
 assert SYSTEM_V2.endswith(_RESPOND)
 SYSTEM_V3 = SYSTEM_V2.removesuffix(_RESPOND) + "\n\n" + INFEASIBILITY + _RESPOND
 
-SYSTEMS = {"v2": SYSTEM_V2, "v3": SYSTEM_V3}
+SYSTEM_V2_DOMAIN = SYSTEM_V2.removesuffix(_RESPOND) + "\n\n" + DOMAIN + _RESPOND
+
+SYSTEMS = {"v2": SYSTEM_V2, "v3": SYSTEM_V3, "v2-domain": SYSTEM_V2_DOMAIN}
 SYSTEM = SYSTEMS[VERSION]
 
 
